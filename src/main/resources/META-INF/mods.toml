@@ -1,0 +1,14 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="All Rights Reserved"
+[[mods]]
+modId="aiworkshop"
+version="1.0.0"
+displayName="AI Workshop"
+description="ИИ-верстак, компилятор и разкомпилятор"
+[[dependencies.aiworkshop]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.21)"
+ordering="NONE"
+side="BOTH"
