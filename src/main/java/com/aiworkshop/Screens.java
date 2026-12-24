@@ -70,8 +70,14 @@ final class Screens {
         public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
             renderBackground(g);
             super.render(g, mouseX, mouseY, partialTick);
-            if (!Net.note.isEmpty())
-                g.drawCenteredString(font, Net.note, leftPos + imageWidth / 2, topPos - 12, 0xFFFF55);
+            if (!Net.note.isEmpty()) {
+                var lines = font.split(Component.literal(Net.note), Math.min(width - 20, 360));
+                int y = Math.max(2, topPos - 2 - lines.size() * 10);
+                for (var line : lines) {
+                    g.drawCenteredString(font, line, width / 2, y, 0xFFFF55);
+                    y += 10;
+                }
+            }
             renderTooltip(g, mouseX, mouseY);
         }
     }

@@ -1,6 +1,8 @@
 package com.aiworkshop;
 
 import com.google.gson.*;
+import com.mojang.logging.LogUtils;
+import org.slf4j.Logger;
 import net.minecraft.server.MinecraftServer;
 import net.minecraftforge.fml.loading.FMLPaths;
 
@@ -11,9 +13,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.Duration;
 import java.util.Properties;
+import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
 
 final class AiClient {
+    private static final Logger LOG = LogUtils.getLogger();
+    /** Для Ollama на этом же компьютере: мимо прокси и VPN, обычный HTTP/1.1. */
+    private static final HttpClient LOCAL = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
+            .proxy(HttpClient.Builder.NO_PROXY).version(HttpClient.Version.HTTP_1_1).build();
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
 
     private static Path config() { return FMLPaths.CONFIGDIR.get().resolve("aiworkshop.properties"); }
@@ -56,26 +63,38 @@ final class AiClient {
             messages.add(message("user", user));
             body.add("messages", messages);
 
-            var builder = HttpRequest.newBuilder(URI.create(local
-                            ? "http://localhost:11434/api/chat" : "https://api.anthropic.com/v1/messages"))
+            String url = local ? cfg.getProperty("ollama_url", "http://127.0.0.1:11434").trim() + "/api/chat"
+                    : "https://api.anthropic.com/v1/messages";
+            var builder = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofSeconds(300))
                     .header("content-type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8));
             if (!local) builder.header("x-api-key", key).header("anthropic-version", "2023-06-01");
 
-            HTTP.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+            (local ? LOCAL : HTTP).sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
                 .whenComplete((res, err) -> server.execute(() -> {
                     if (err != null) {
-                        boolean slow = err instanceof HttpTimeoutException || err.getCause() instanceof HttpTimeoutException;
+                        LOG.error("Запрос к {} не прошёл", url, err);
+                        StringBuilder why = new StringBuilder();
+                        boolean slow = false;
+                        for (Throwable t = err; t != null; t = t.getCause()) {
+                            if (t instanceof HttpTimeoutException && !(t instanceof HttpConnectTimeoutException)) slow = true;
+                            if (t instanceof CompletionException) continue;
+                            if (why.length() > 0) why.append(" / ");
+                            why.append(t.getClass().getSimpleName());
+                            if (t.getMessage() != null) why.append(": ").append(t.getMessage());
+                        }
                         fail.accept(slow ? "ИИ не ответил за 5 минут, возьмите модель поменьше"
-                                : local ? "Нет связи с Ollama: запустите её на компьютере"
-                                : "Нет связи с ИИ: проверьте интернет");
+                                : "Нет связи с " + url + " (" + why + ")");
                         return;
                     }
                     int code = res.statusCode();
                     if (code != 200) {
+                        String reply = res.body();
+                        LOG.error("ИИ ответил кодом {}: {}", code, reply);
                         fail.accept(local && code == 404 ? "Модель не скачана: ollama pull " + model
-                                : code == 401 ? "Неверный api_key" : "Ошибка ИИ, код " + code);
+                                : code == 401 ? "Неверный api_key"
+                                : "Ошибка ИИ, код " + code + ": " + reply.substring(0, Math.min(200, reply.length())));
                         return;
                     }
                     try {
