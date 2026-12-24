@@ -1,5 +1,7 @@
 package com.aiworkshop;
 
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.MenuType;
@@ -9,7 +11,6 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.extensions.IForgeMenuType;
-import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
@@ -47,6 +48,20 @@ public class AiWorkshop {
     static final RegistryObject<MenuType<Decompiler>> DECOMPILER_MENU = MENUS.register("decompiler",
             () -> IForgeMenuType.create((id, inv, data) -> new Decompiler(id, inv)));
 
+    static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, ID);
+    static final RegistryObject<CreativeModeTab> TAB = TABS.register("main", () -> CreativeModeTab.builder()
+            .title(Component.translatable("itemGroup.aiworkshop"))
+            .icon(() -> new ItemStack(WORKBENCH.get()))
+            .displayItems((params, out) -> {
+                out.accept(WORKBENCH.get());
+                out.accept(COMPILER.get());
+                out.accept(DECOMPILER.get());
+                for (ItemStack example : Offline.examples()) out.accept(example);
+                out.accept(PartItem.of(SHARD.get(), "minecraft:diamond", 1));
+                out.accept(PartItem.of(ATOM.get(), "minecraft:diamond", 1));
+            })
+            .build());
+
     private static RegistryObject<Block> block(String name, MachineBlock.Kind kind) {
         RegistryObject<Block> b = BLOCKS.register(name,
                 () -> new MachineBlock(kind, BlockBehaviour.Properties.copy(Blocks.CRAFTING_TABLE)));
@@ -60,7 +75,7 @@ public class AiWorkshop {
         ITEMS.register(bus);
         ENTITIES.register(bus);
         MENUS.register(bus);
-        bus.addListener(this::creativeTab);
+        TABS.register(bus);
         MinecraftForge.EVENT_BUS.register(new Abilities());
         MinecraftForge.EVENT_BUS.addListener(this::unlockRecipes);
         Net.register();
@@ -71,13 +86,5 @@ public class AiWorkshop {
         if (e.getEntity() instanceof ServerPlayer p) p.awardRecipesByKey(new ResourceLocation[] {
                 new ResourceLocation(ID, "ai_workbench"), new ResourceLocation(ID, "compiler"),
                 new ResourceLocation(ID, "decompiler")});
-    }
-
-    private void creativeTab(BuildCreativeModeTabContentsEvent e) {
-        if (e.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) {
-            e.accept(WORKBENCH.get());
-            e.accept(COMPILER.get());
-            e.accept(DECOMPILER.get());
-        }
     }
 }

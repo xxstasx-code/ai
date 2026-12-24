@@ -1,6 +1,7 @@
 package com.aiworkshop;
 
 import com.mojang.blaze3d.vertex.*;
+import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraftforge.client.event.RegisterColorHandlersEvent;
@@ -26,7 +27,8 @@ public class ClientRender {
             @Override
             public void renderByItem(ItemStack stack, ItemDisplayContext context, PoseStack pose,
                                      MultiBufferSource buffers, int light, int overlay) {
-                draw(stack, pose, buffers, light, overlay);
+                boolean angled = context == ItemDisplayContext.GUI && stack.getItem() == AiWorkshop.AI_ITEM.get();
+                draw(stack, pose, buffers, light, overlay, angled);
             }
         };
         return item;
@@ -49,29 +51,65 @@ public class ClientRender {
     @SubscribeEvent
     public static void renderers(EntityRenderersEvent.RegisterRenderers e) {
         e.registerBlockEntityRenderer(AiWorkshop.AI_BLOCK_ENTITY.get(), context ->
-                (be, tick, pose, buffers, light, overlay) -> draw(be.stack(), pose, buffers, light, overlay));
+                (be, tick, pose, buffers, light, overlay) -> draw(be.stack(), pose, buffers, light, overlay, false));
     }
 
-    private static void draw(ItemStack stack, PoseStack pose, MultiBufferSource buffers, int light, int overlay) {
-        CompoundTag tag = stack.getTagElement(Abilities.TAG);
-        ListTag boxes = tag == null ? new ListTag() : tag.getList("model", Tag.TAG_INT_ARRAY);
+    private static final int BOTTOM = 1, TOP = 2, BACK = 4, FRONT = 8, LEFT = 16, RIGHT = 32, ALL_SIDES = 63;
+
+    private static void draw(ItemStack stack, PoseStack pose, MultiBufferSource buffers, int light, int overlay,
+                             boolean angled) {
+        CompoundTag tag = Abilities.data(stack);
+        ListTag boxes = tag.getList("model", Tag.TAG_INT_ARRAY);
+        int[] pix = tag.getIntArray("pix");
         VertexConsumer out = buffers.getBuffer(RenderType.entityCutoutNoCull(WHITE));
-        if (boxes.isEmpty()) box(out, pose, new int[] {4, 4, 4, 12, 12, 12, 0xAA00FF}, light, overlay);
-        for (int i = 0; i < boxes.size(); i++) {
-            int[] v = boxes.getIntArray(i);
-            if (v.length == 7) box(out, pose, v, light, overlay);
+        if (!boxes.isEmpty()) {
+            pose.pushPose();
+            if (angled) { // объёмную модель в инвентаре показываем под углом
+                pose.translate(0.5, 0.5, 0.5);
+                pose.mulPose(Axis.XP.rotationDegrees(30));
+                pose.mulPose(Axis.YP.rotationDegrees(225));
+                pose.scale(0.625f, 0.625f, 0.625f);
+                pose.translate(-0.5, -0.5, -0.5);
+            }
+            for (int i = 0; i < boxes.size(); i++) {
+                int[] v = boxes.getIntArray(i);
+                if (v.length == 7)
+                    box(out, pose, v[0] / 16f, v[1] / 16f, v[2] / 16f, v[3] / 16f, v[4] / 16f, v[5] / 16f,
+                            v[6], ALL_SIDES, light, overlay);
+            }
+            pose.popPose();
+        } else if (pix.length == 256) {
+            sprite(out, pose, pix, light, overlay);
+        } else {
+            box(out, pose, .25f, .25f, .25f, .75f, .75f, .75f, 0xAA00FF, ALL_SIDES, light, overlay);
         }
     }
 
-    private static void box(VertexConsumer out, PoseStack pose, int[] v, int light, int overlay) {
-        float a = v[0] / 16f, b = v[1] / 16f, c = v[2] / 16f, d = v[3] / 16f, e = v[4] / 16f, f = v[5] / 16f;
-        int col = v[6];
-        quad(out, pose, col, light, overlay, 0, -1, 0, new float[] {a,b,c, d,b,c, d,b,f, a,b,f});
-        quad(out, pose, col, light, overlay, 0, 1, 0, new float[] {a,e,c, a,e,f, d,e,f, d,e,c});
-        quad(out, pose, col, light, overlay, 0, 0, -1, new float[] {a,b,c, a,e,c, d,e,c, d,b,c});
-        quad(out, pose, col, light, overlay, 0, 0, 1, new float[] {a,b,f, d,b,f, d,e,f, a,e,f});
-        quad(out, pose, col, light, overlay, -1, 0, 0, new float[] {a,b,c, a,b,f, a,e,f, a,e,c});
-        quad(out, pose, col, light, overlay, 1, 0, 0, new float[] {d,b,c, d,e,c, d,e,f, d,b,f});
+    /** Картинка 16x16 толщиной в один пиксель, как у обычных предметов. */
+    private static void sprite(VertexConsumer out, PoseStack pose, int[] pix, int light, int overlay) {
+        for (int row = 0; row < 16; row++)
+            for (int col = 0; col < 16; col++) {
+                int color = pix[row * 16 + col];
+                if (color == 0) continue;
+                int sides = FRONT | BACK;
+                if (row == 0 || pix[(row - 1) * 16 + col] == 0) sides |= TOP;
+                if (row == 15 || pix[(row + 1) * 16 + col] == 0) sides |= BOTTOM;
+                if (col == 0 || pix[row * 16 + col - 1] == 0) sides |= LEFT;
+                if (col == 15 || pix[row * 16 + col + 1] == 0) sides |= RIGHT;
+                float x = col / 16f, y = (15 - row) / 16f;
+                box(out, pose, x, y, 7.5f / 16, x + 1 / 16f, y + 1 / 16f, 8.5f / 16,
+                        color & 0xFFFFFF, sides, light, overlay);
+            }
+    }
+
+    private static void box(VertexConsumer out, PoseStack pose, float a, float b, float c, float d, float e, float f,
+                            int col, int sides, int light, int overlay) {
+        if ((sides & BOTTOM) != 0) quad(out, pose, col, light, overlay, 0, -1, 0, new float[] {a,b,c, d,b,c, d,b,f, a,b,f});
+        if ((sides & TOP) != 0) quad(out, pose, col, light, overlay, 0, 1, 0, new float[] {a,e,c, a,e,f, d,e,f, d,e,c});
+        if ((sides & BACK) != 0) quad(out, pose, col, light, overlay, 0, 0, -1, new float[] {a,b,c, a,e,c, d,e,c, d,b,c});
+        if ((sides & FRONT) != 0) quad(out, pose, col, light, overlay, 0, 0, 1, new float[] {a,b,f, d,b,f, d,e,f, a,e,f});
+        if ((sides & LEFT) != 0) quad(out, pose, col, light, overlay, -1, 0, 0, new float[] {a,b,c, a,b,f, a,e,f, a,e,c});
+        if ((sides & RIGHT) != 0) quad(out, pose, col, light, overlay, 1, 0, 0, new float[] {d,b,c, d,e,c, d,e,f, d,b,f});
     }
 
     private static void quad(VertexConsumer out, PoseStack pose, int col, int light, int overlay,

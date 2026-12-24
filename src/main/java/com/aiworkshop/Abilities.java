@@ -1,154 +1,240 @@
 package com.aiworkshop;
 
-import com.google.gson.*;
-import net.minecraft.ChatFormatting;
-import net.minecraft.nbt.*;
-import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.*;
 import net.minecraft.world.entity.*;
+import net.minecraft.world.entity.ai.attributes.*;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.*;
+import net.minecraft.world.entity.projectile.SmallFireball;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.common.ForgeMod;
+import net.minecraftforge.event.ItemAttributeModifierEvent;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
+import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.registries.ForgeRegistries;
 
-import java.util.Set;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.UUID;
 
+/** Свойства предметов: список и то, как они работают в игре. */
 public class Abilities {
     static final String TAG = "aiworkshop";
-    static final String LIST = "lightning, fire, knockback, poison, damage (при ударе); heal, speed, jump, invisibility (по правой кнопке)";
-    private static final Set<String> KNOWN = Set.of("lightning", "fire", "knockback", "poison", "damage",
-            "heal", "speed", "jump", "invisibility");
-    private static final Set<String> BANNED = Set.of("air", "command_block", "chain_command_block",
-            "repeating_command_block", "command_block_minecart", "structure_block", "jigsaw", "barrier",
-            "bedrock", "debug_stick", "light", "end_portal_frame", "spawner", "knowledge_book");
 
-    private static String str(JsonObject o, String key, int max) {
-        String s = o.has(key) && !o.get(key).isJsonNull() ? o.get(key).getAsString() : "";
-        return s.length() > max ? s.substring(0, max) : s;
+    /** words - части слов, по которым свойство узнаётся в пожелании игрока. */
+    record Ability(String id, String label, String when, String words) { }
+
+    static final List<Ability> ALL = List.of(
+            new Ability("damage", "Урон", "В руке", "урон|острый|острее|мощн|сильнее бь"),
+            new Ability("attack_speed", "Скорость атаки", "В руке", "атакует быстр|быстро бь|быстрее бь|скорость атаки"),
+            new Ability("move_speed", "Быстрый бег", "В руке", "бегать|бежать| бег "),
+            new Ability("health", "Здоровье", "В руке", "здоровья| хп |сердец|больше жизн"),
+            new Ability("armor", "Броня", "В руке", "брон|защит"),
+            new Ability("reach", "Дальность", "В руке", "дальн|длинн|достава"),
+            new Ability("luck", "Удача", "В руке", "удач|везени|везуч"),
+            new Ability("fire", "Огонь", "Удар", "огн|огон|поджиг|поджог|жжёт|жжет|горит|горет|пламя|пламен"),
+            new Ability("lightning", "Молния", "Удар", "молни| гром|грозов| гроз"),
+            new Ability("poison", "Яд", "Удар", " яд |ядом|ядов|отрав"),
+            new Ability("slow", "Замедление", "Удар", "замедл|морож|замороз|мороз|ледян|холод"),
+            new Ability("knockback", "Отбрасывание", "Удар", "отбрас|откид|отталк"),
+            new Ability("vampirism", "Вампиризм", "Удар", "вампир|высас|кровоп"),
+            new Ability("explosion", "Взрыв", "Удар", "взрыв|взорв"),
+            new Ability("heal", "Лечение", "ПКМ", " леч|вылеч|излеч|исцел|восстанав|регенер"),
+            new Ability("speed", "Рывок скорости", "ПКМ", "ускор|скорост"),
+            new Ability("jump", "Высокий прыжок", "ПКМ", "прыж|прыг"),
+            new Ability("invisibility", "Невидимость", "ПКМ", "невидим"),
+            new Ability("teleport", "Телепорт", "ПКМ", "телепорт|перемещ"),
+            new Ability("fireball", "Огненный шар", "ПКМ", "огненный шар|огненные шар|огненными шар|фаербол|фаерболл|стреля"),
+            new Ability("strike", "Призыв молнии", "ПКМ", "вызывает молни|призывает молни|призыв молни"),
+            new Ability("levitation", "Левитация", "ПКМ", "летат|летал|летае|полет|полёт|левит"),
+            new Ability("night_vision", "Ночное зрение", "В руке", "ночн|темнот"),
+            new Ability("water_breathing", "Дыхание под водой", "В руке", "под водой|дыша"),
+            new Ability("fire_resistance", "Огнестойкость", "В руке", "несгораем| лав"),
+            new Ability("slow_falling", "Мягкое падение", "В руке", "падени|парит|паря|планир"),
+            new Ability("mining", "Быстрая добыча", "Копание", "копа|добыва|добыч|ломает|рубит"),
+            new Ability("area", "Копает 3x3", "Копание", "3х3|3x3|площад|област"),
+            new Ability("vibrate", "Вибрация", "Зажать ПКМ", "вибр|дрож|тряс"));
+
+    static Ability find(String type) {
+        for (Ability a : ALL) if (a.id().equalsIgnoreCase(type) || a.label().equalsIgnoreCase(type)) return a;
+        return null;
     }
 
-    private static int num(JsonObject o, String key, int min, int max) {
-        int v = o.has(key) ? o.get(key).getAsInt() : min;
-        return Math.max(min, Math.min(max, v));
+    /** Данные ИИ-предмета; пустые, если это обычный предмет. */
+    static CompoundTag data(ItemStack stack) {
+        CompoundTag tag = stack.getTagElement(TAG);
+        return tag == null ? new CompoundTag() : tag;
     }
 
-    /** Записывает имя, причину и свойства, которые придумал ИИ, в предмет. */
-    static final String MODEL_HINT = " Поле model: массив до 24 параллелепипедов "
-            + "{\"from\":[x,y,z],\"to\":[x,y,z],\"color\":\"#RRGGBB\"}, координаты от 0 до 16, y вверх. "
-            + "Поле block: true, если это блок, который можно поставить.";
-
-    static boolean hasModel(JsonObject o) {
-        return o.has("model") && o.get("model").isJsonArray() && !o.getAsJsonArray("model").isEmpty();
+    static boolean toolFits(ItemStack stack, BlockState state) {
+        return switch (data(stack).getString("tool")) {
+            case "pickaxe" -> state.is(BlockTags.MINEABLE_WITH_PICKAXE);
+            case "axe" -> state.is(BlockTags.MINEABLE_WITH_AXE);
+            case "shovel" -> state.is(BlockTags.MINEABLE_WITH_SHOVEL);
+            case "hoe" -> state.is(BlockTags.MINEABLE_WITH_HOE);
+            default -> false;
+        };
     }
 
-    static ItemStack custom(JsonObject o) {
-        boolean block = o.has("block") && o.get("block").getAsBoolean();
-        return new ItemStack(block ? AiWorkshop.AI_BLOCK_ITEM.get() : AiWorkshop.AI_ITEM.get());
+    @SubscribeEvent
+    public void attributes(ItemAttributeModifierEvent e) {
+        CompoundTag t = e.getItemStack().getTagElement(TAG);
+        if (t == null || e.getSlotType() != EquipmentSlot.MAINHAND) return;
+        double reach = t.getFloat("base_reach") + t.getInt("reach");
+        add(e, Attributes.ATTACK_DAMAGE, "damage", t.getFloat("base_damage") + 2.0 * t.getInt("damage"));
+        add(e, Attributes.ATTACK_SPEED, "attack_speed", t.getFloat("base_speed") + 0.4 * t.getInt("attack_speed"));
+        add(e, Attributes.MOVEMENT_SPEED, "move_speed", 0.02 * t.getInt("move_speed"));
+        add(e, Attributes.MAX_HEALTH, "health", 4.0 * t.getInt("health"));
+        add(e, Attributes.ARMOR, "armor", 3.0 * t.getInt("armor"));
+        add(e, Attributes.LUCK, "luck", t.getInt("luck"));
+        add(e, ForgeMod.BLOCK_REACH.get(), "block_reach", reach);
+        add(e, ForgeMod.ENTITY_REACH.get(), "entity_reach", reach);
     }
 
-    private static void model(CompoundTag tag, JsonObject o) {
-        ListTag boxes = new ListTag();
-        for (JsonElement e : o.getAsJsonArray("model")) {
-            if (boxes.size() >= 24) break;
-            try {
-                JsonObject b = e.getAsJsonObject();
-                int[] v = new int[7];
-                for (int i = 0; i < 3; i++) {
-                    v[i] = Math.max(0, Math.min(16, b.getAsJsonArray("from").get(i).getAsInt()));
-                    v[i + 3] = Math.max(0, Math.min(16, b.getAsJsonArray("to").get(i).getAsInt()));
-                }
-                v[6] = Integer.parseInt(b.get("color").getAsString().replace("#", ""), 16);
-                boxes.add(new IntArrayTag(v));
-            } catch (Exception ignored) { } // пропускаем кривую деталь
-        }
-        tag.put("model", boxes);
-    }
-
-    static void apply(ItemStack stack, JsonObject o) {
-        String name = str(o, "name", 40);
-        if (!name.isEmpty()) stack.setHoverName(Component.literal(name));
-        CompoundTag tag = stack.getOrCreateTagElement(TAG);
-        ListTag lore = new ListTag();
-        lore(lore, str(o, "description", 120), ChatFormatting.GRAY);
-        String reason = str(o, "reason", 160);
-        if (!reason.isEmpty()) lore(lore, "Почему: " + reason, ChatFormatting.DARK_PURPLE);
-        if (hasModel(o)) model(tag, o);
-        if (o.has("abilities")) for (JsonElement e : o.getAsJsonArray("abilities")) {
-            JsonObject a = e.getAsJsonObject();
-            String type = str(a, "type", 20);
-            if (!KNOWN.contains(type)) continue;
-            int power = num(a, "power", 1, 5);
-            tag.putInt(type, power);
-            lore(lore, "Свойство: " + type + " " + power, ChatFormatting.AQUA);
-        }
-        stack.getOrCreateTagElement("display").put("Lore", lore);
-    }
-
-    private static void lore(ListTag list, String text, ChatFormatting color) {
-        if (!text.isEmpty()) list.add(StringTag.valueOf(
-                Component.Serializer.toJson(Component.literal(text).withStyle(color))));
-    }
-
-    static ItemStack create(JsonObject o) {
-        if (hasModel(o)) {
-            ItemStack made = custom(o);
-            made.setCount(num(o, "count", 1, 16));
-            apply(made, o);
-            return made;
-        }
-        ResourceLocation id = ResourceLocation.tryParse(str(o, "item", 80));
-        if (id == null || BANNED.contains(id.getPath()) || id.getPath().endsWith("spawn_egg")) return ItemStack.EMPTY;
-        Item item = ForgeRegistries.ITEMS.getValue(id);
-        if (item == null || item == Items.AIR) return ItemStack.EMPTY;
-        ItemStack stack = new ItemStack(item);
-        stack.setCount(Math.min(num(o, "count", 1, 16), stack.getMaxStackSize()));
-        apply(stack, o);
-        return stack;
+    private static void add(ItemAttributeModifierEvent e, Attribute attribute, String key, double value) {
+        if (value == 0) return;
+        UUID id = UUID.nameUUIDFromBytes((TAG + key).getBytes(StandardCharsets.UTF_8));
+        e.addModifier(attribute, new AttributeModifier(id, TAG + key, value, AttributeModifier.Operation.ADDITION));
     }
 
     @SubscribeEvent
     public void onHit(LivingHurtEvent e) {
-        if (!(e.getSource().getDirectEntity() instanceof Player p)) return;
-        CompoundTag t = p.getMainHandItem().getTagElement(TAG);
-        if (t == null) return;
+        // только обычный удар: взрывы и молнии предмета не должны запускать его свойства снова
+        if (!e.getSource().is(DamageTypes.PLAYER_ATTACK) || !(e.getSource().getEntity() instanceof Player p)) return;
+        ItemStack held = p.getMainHandItem();
+        CompoundTag t = held.getTagElement(TAG);
+        if (t == null || !(p.level() instanceof ServerLevel level)) return;
         LivingEntity target = e.getEntity();
-        if (t.contains("damage")) e.setAmount(e.getAmount() + 2 * t.getInt("damage"));
         if (t.contains("fire")) target.setSecondsOnFire(2 * t.getInt("fire"));
-        if (t.contains("poison")) target.addEffect(new MobEffectInstance(MobEffects.POISON, 40 * t.getInt("poison")));
-        if (t.contains("knockback")) target.knockback(0.5 * t.getInt("knockback"),
-                p.getX() - target.getX(), p.getZ() - target.getZ());
-        if (t.contains("lightning") && p.level() instanceof ServerLevel level
-                && !p.getCooldowns().isOnCooldown(p.getMainHandItem().getItem())) {
-            p.getCooldowns().addCooldown(p.getMainHandItem().getItem(), 100);
-            LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(level);
-            if (bolt != null) {
-                bolt.moveTo(target.position());
-                level.addFreshEntity(bolt);
-            }
+        if (t.contains("poison"))
+            target.addEffect(new MobEffectInstance(MobEffects.POISON, 40 + 30 * t.getInt("poison")));
+        if (t.contains("slow"))
+            target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 80, t.getInt("slow") - 1));
+        if (t.contains("knockback"))
+            target.knockback(0.5 * t.getInt("knockback"), p.getX() - target.getX(), p.getZ() - target.getZ());
+        if (t.contains("vampirism")) p.heal(t.getInt("vampirism"));
+        if (p.getCooldowns().isOnCooldown(held.getItem())) return;
+        if (t.contains("lightning")) { // вспышка без своего урона, чтобы не задеть игрока
+            bolt(level, target.position(), true);
+            e.setAmount(e.getAmount() + 3 * t.getInt("lightning"));
+        }
+        if (t.contains("explosion")) level.explode(p, target.getX(), target.getY(), target.getZ(),
+                1 + 0.5f * t.getInt("explosion"), Level.ExplosionInteraction.NONE);
+        if (t.contains("lightning") || t.contains("explosion")) p.getCooldowns().addCooldown(held.getItem(), 60);
+    }
+
+    private static void bolt(ServerLevel level, Vec3 at, boolean visualOnly) {
+        LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(level);
+        if (bolt != null) {
+            bolt.moveTo(at);
+            bolt.setVisualOnly(visualOnly);
+            level.addFreshEntity(bolt);
         }
     }
 
     @SubscribeEvent
     public void onUse(PlayerInteractEvent.RightClickItem e) {
-        Player p = e.getEntity();
-        ItemStack s = e.getItemStack();
-        CompoundTag t = s.getTagElement(TAG);
-        if (t == null || p.level().isClientSide || p.getCooldowns().isOnCooldown(s.getItem())) return;
-        boolean used = false;
-        if (t.contains("heal")) { p.heal(2 * t.getInt("heal")); used = true; }
-        used |= effect(p, t, "speed", MobEffects.MOVEMENT_SPEED);
-        used |= effect(p, t, "jump", MobEffects.JUMP);
-        used |= effect(p, t, "invisibility", MobEffects.INVISIBILITY);
-        if (used) p.getCooldowns().addCooldown(s.getItem(), 400);
+        ItemStack stack = e.getItemStack();
+        CompoundTag t = stack.getTagElement(TAG);
+        if (t == null || !(e.getEntity() instanceof ServerPlayer p)
+                || p.getCooldowns().isOnCooldown(stack.getItem())) return;
+        ServerLevel level = p.serverLevel();
+        Vec3 look = p.getLookAngle();
+        int wait = 0; // перезарядка в тиках
+        if (t.contains("heal")) { p.heal(3 * t.getInt("heal")); wait = 100; }
+        if (t.contains("speed")) { effect(p, MobEffects.MOVEMENT_SPEED, 200, t.getInt("speed")); wait = 100; }
+        if (t.contains("jump")) { effect(p, MobEffects.JUMP, 200, t.getInt("jump")); wait = 100; }
+        if (t.contains("invisibility")) { effect(p, MobEffects.INVISIBILITY, 100 * t.getInt("invisibility"), 1); wait = 200; }
+        if (t.contains("levitation")) {
+            effect(p, MobEffects.LEVITATION, 20 * t.getInt("levitation"), 2);
+            effect(p, MobEffects.SLOW_FALLING, 240, 1);
+            wait = 200;
+        }
+        if (t.contains("fireball")) {
+            SmallFireball ball = new SmallFireball(level, p, look.x, look.y, look.z);
+            ball.setPos(p.getX() + look.x, p.getEyeY() + look.y, p.getZ() + look.z);
+            level.addFreshEntity(ball);
+            wait = Math.max(wait, 20);
+        }
+        if (t.contains("strike")) {
+            bolt(level, p.pick(48, 0, false).getLocation(), false);
+            wait = Math.max(wait, 100);
+        }
+        if (t.contains("teleport")) {
+            HitResult hit = p.pick(8 + 8 * t.getInt("teleport"), 0, false);
+            if (hit.getType() == HitResult.Type.BLOCK) {
+                Vec3 to = hit.getLocation().subtract(look.scale(0.8));
+                p.teleportTo(to.x, to.y, to.z);
+                p.fallDistance = 0;
+                wait = Math.max(wait, 40);
+            }
+        }
+        if (wait > 0) {
+            p.swing(e.getHand(), true);
+            p.getCooldowns().addCooldown(stack.getItem(), wait);
+        }
     }
 
-    private boolean effect(Player p, CompoundTag t, String key, MobEffect effect) {
-        if (!t.contains(key)) return false;
-        p.addEffect(new MobEffectInstance(effect, 200, t.getInt(key) - 1));
-        return true;
+    private static void effect(Player p, MobEffect effect, int ticks, int strength) {
+        p.addEffect(new MobEffectInstance(effect, ticks, Math.max(0, strength - 1)));
+    }
+
+    @SubscribeEvent
+    public void onTick(TickEvent.PlayerTickEvent e) {
+        Player p = e.player;
+        if (e.phase != TickEvent.Phase.END || p.level().isClientSide || p.tickCount % 20 != 0) return;
+        CompoundTag t = p.getMainHandItem().getTagElement(TAG);
+        if (t == null) return;
+        if (t.contains("night_vision")) effect(p, MobEffects.NIGHT_VISION, 260, 1);
+        if (t.contains("water_breathing")) effect(p, MobEffects.WATER_BREATHING, 60, 1);
+        if (t.contains("fire_resistance")) effect(p, MobEffects.FIRE_RESISTANCE, 60, 1);
+        if (t.contains("slow_falling")) effect(p, MobEffects.SLOW_FALLING, 40, 1);
+    }
+
+    @SubscribeEvent
+    public void breakSpeed(PlayerEvent.BreakSpeed e) {
+        int mining = data(e.getEntity().getMainHandItem()).getInt("mining");
+        if (mining > 0) e.setNewSpeed(e.getNewSpeed() * (1 + mining));
+    }
+
+    private boolean digging; // чтобы добыча 3x3 не запускала сама себя
+
+    @SubscribeEvent
+    public void onBreak(BlockEvent.BreakEvent e) {
+        if (digging || !(e.getPlayer() instanceof ServerPlayer p) || p.isShiftKeyDown()) return;
+        ItemStack held = p.getMainHandItem();
+        if (!data(held).contains("area")) return;
+        Vec3 look = p.getLookAngle();
+        Direction.Axis axis = Direction.getNearest(look.x, look.y, look.z).getAxis();
+        digging = true;
+        try {
+            for (int a = -1; a <= 1; a++)
+                for (int b = -1; b <= 1; b++) {
+                    if (a == 0 && b == 0) continue;
+                    BlockPos pos = switch (axis) {
+                        case X -> e.getPos().offset(0, a, b);
+                        case Y -> e.getPos().offset(a, 0, b);
+                        case Z -> e.getPos().offset(a, b, 0);
+                    };
+                    BlockState state = p.level().getBlockState(pos);
+                    if (!state.isAir() && (state.is(e.getState().getBlock()) || held.isCorrectToolForDrops(state)))
+                        p.gameMode.destroyBlock(pos);
+                }
+        } finally {
+            digging = false;
+        }
     }
 }

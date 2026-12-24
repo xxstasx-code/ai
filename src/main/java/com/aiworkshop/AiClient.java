@@ -34,7 +34,7 @@ final class AiClient {
     }
 
     /** Запрос идёт в фоне, ответ обрабатывается в потоке сервера. */
-    static void ask(MinecraftServer server, String system, String user,
+    static void ask(MinecraftServer server, String system, String user, JsonObject schema,
                     Consumer<JsonObject> ok, Consumer<String> fail) {
         try {
             ensureConfig();
@@ -51,7 +51,8 @@ final class AiClient {
             JsonArray messages = new JsonArray();
             if (local) {
                 body.addProperty("stream", false);
-                body.addProperty("format", "json");
+                body.add("format", schema); // ответ строго по форме предмета
+                body.addProperty("keep_alive", "30m");
                 JsonObject options = new JsonObject();
                 options.addProperty("num_ctx", 8192);
                 body.add("options", options);

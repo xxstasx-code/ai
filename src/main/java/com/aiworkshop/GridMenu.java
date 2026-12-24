@@ -1,6 +1,8 @@
 package com.aiworkshop;
 
 import com.google.gson.JsonObject;
+import com.mojang.logging.LogUtils;
+import org.slf4j.Logger;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
@@ -9,11 +11,14 @@ import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.registries.ForgeRegistries;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /** Сетка 3x3 и до трёх готовых вариантов от ИИ. */
 abstract class GridMenu extends MachineMenu {
+    private static final Logger LOG = LogUtils.getLogger();
     static final int GRID = 9, OPTIONS = 3;
     static final int READY = 0, THINKING = 1, DONE = 2, FAILED = 3;
 
@@ -47,32 +52,42 @@ abstract class GridMenu extends MachineMenu {
         return any ? s.toString() : null;
     }
 
-    protected void ask(ServerPlayer player, String system, String user, Function<JsonObject, List<ItemStack>> build) {
+    protected List<ItemStack> gridStacks() {
+        List<ItemStack> list = new ArrayList<>();
+        for (int i = 0; i < GRID; i++) list.add(box.getItem(i));
+        return list;
+    }
+
+    /** Спрашивает ИИ; если он недоступен или ответил криво, работает встроенный генератор. */
+    protected void ask(ServerPlayer player, String system, String user, JsonObject schema,
+                       Function<JsonObject, List<ItemStack>> build, Supplier<JsonObject> offline) {
         String grid = describe();
         if (grid == null || status.get() == THINKING) return;
         clearOptions();
         status.set(THINKING);
-        AiClient.ask(player.server, system, user, json -> {
-            if (player.containerMenu != this) return;
-            if (!grid.equals(describe())) { status.set(READY); return; }
-            try {
-                int n = 0;
-                for (ItemStack s : build.apply(json))
-                    if (!s.isEmpty() && n < OPTIONS) box.setItem(GRID + n++, s);
-                if (n == 0) { fail(player, "ИИ не предложил подходящий предмет, попробуйте ещё раз"); return; }
-                made = grid;
-                status.set(DONE);
-            } catch (Exception ex) {
-                fail(player, "ИИ ответил непонятно, попробуйте ещё раз");
-            }
-        }, error -> {
-            if (player.containerMenu == this) fail(player, error);
-        });
+        AiClient.ask(player.server, system, user, schema, json -> {
+            List<ItemStack> list = make(build, json);
+            if (list.isEmpty()) deliver(player, grid, make(build, offline.get()), "ИИ ответил непонятно, сделано без него");
+            else deliver(player, grid, list, "");
+        }, error -> deliver(player, grid, make(build, offline.get()), "ИИ недоступен, сделано без него. " + error));
     }
 
-    private void fail(ServerPlayer p, String text) {
-        status.set(FAILED);
-        Net.say(p, text);
+    private static List<ItemStack> make(Function<JsonObject, List<ItemStack>> build, JsonObject json) {
+        try {
+            return build.apply(json).stream().filter(s -> !s.isEmpty()).toList();
+        } catch (Exception ex) {
+            LOG.error("Не удалось собрать предмет из {}", json, ex);
+            return List.of();
+        }
+    }
+
+    private void deliver(ServerPlayer player, String grid, List<ItemStack> list, String note) {
+        if (player.containerMenu != this) return;
+        if (!grid.equals(describe())) { status.set(READY); return; }
+        for (int i = 0; i < OPTIONS && i < list.size(); i++) box.setItem(GRID + i, list.get(i));
+        made = grid;
+        status.set(list.isEmpty() ? FAILED : DONE);
+        if (!note.isEmpty()) Net.say(player, note);
     }
 
     /** Кнопки 0..2: забрать вариант. */

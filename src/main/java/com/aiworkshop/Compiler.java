@@ -1,7 +1,6 @@
 package com.aiworkshop;
 
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.Tag;
+import com.google.gson.JsonObject;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
@@ -10,14 +9,9 @@ import java.util.List;
 
 /** Инженерный стол: предметы в сетке + пожелание текстом = новый предмет. */
 class Compiler extends GridMenu {
-    private static final String SYSTEM = "Ты инженерный ИИ в Minecraft 1.20.1. Игрок кладёт предметы в сетку и пишет пожелание. "
-            + "Если предмет один, улучшай его. Если их несколько, собери из них новый предмет. "
-            + "Свойства только из списка: " + Abilities.LIST + ". power от 1 до 5. "
-            + "Если желаемого нет в списке, возьми ближайшее и честно напиши это в description. "
-            + "Ответ только JSON: {\"item\":\"minecraft:ид похожего предмета\",\"count\":1,\"name\":\"\",\"description\":\"\","
-            + "\"reason\":\"\",\"abilities\":[{\"type\":\"\",\"power\":1}]}. "
-            + "Добавляй model только если игрок описал внешний вид или такого предмета нет в игре."
-            + Abilities.MODEL_HINT;
+    private static final String SYSTEM = "Ты ИИ-инженер в Minecraft. Игрок кладёт предметы в сетку и пишет пожелание. "
+            + "Сделай один предмет, который выполняет пожелание. Если предмет в сетке один, улучши именно его. "
+            + ItemFactory.RULES + " Ответ только JSON одного предмета.";
 
     Compiler(int id, Inventory inv) { super(AiWorkshop.COMPILER_MENU.get(), id, inv, 8); }
 
@@ -30,23 +24,22 @@ class Compiler extends GridMenu {
             Net.say(player, "Сначала опустошите контейнер");
             return;
         }
-        ask(player, SYSTEM, "Сетка 3x3:\n" + grid + "Пожелание игрока: " + wish, json -> {
-            ItemStack result;
-            if (only == null) {
-                result = Abilities.create(json);
-            } else if (Abilities.hasModel(json)) {
-                result = Abilities.custom(json);
-                Abilities.apply(result, json);
-            } else {
-                result = only.copyWithCount(1);
-                CompoundTag old = result.getTagElement(Abilities.TAG);
-                Tag shape = old == null ? null : old.get("model");
-                result.removeTagKey(Abilities.TAG);
-                Abilities.apply(result, json);
-                if (shape != null) result.getOrCreateTagElement(Abilities.TAG).put("model", shape);
-            }
-            return List.of(result);
-        });
+        ask(player, SYSTEM, "Сетка 3x3:\n" + grid + "Пожелание игрока: " + wish, ItemFactory.schema(false), json -> {
+            Offline.require(json, only, gridStacks(), wish);
+            return List.of(build(only, json, wish));
+        }, () -> Offline.engineer(only, gridStacks(), wish));
+    }
+
+    private ItemStack build(ItemStack only, JsonObject spec, String wish) {
+        if (only != null && ItemFactory.keepsBase(only) && !ItemFactory.isBlock(spec)) return ItemFactory.decorate(only, spec);
+        ItemStack result = ItemFactory.create(spec);
+        // вид уже созданного ИИ-предмета меняется, только если об этом просили
+        if (only != null && only.getItem() == AiWorkshop.AI_ITEM.get()
+                && Offline.shapeWord(wish) == null && Offline.colorWord(wish) == null) {
+            int[] old = Abilities.data(only).getIntArray("pix");
+            if (old.length == 256) result.getOrCreateTagElement(Abilities.TAG).putIntArray("pix", old);
+        }
+        return result;
     }
 
     /** Единственный предмет в сетке или null, если их несколько. */
