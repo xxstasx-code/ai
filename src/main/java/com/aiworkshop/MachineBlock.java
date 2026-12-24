@@ -21,12 +21,16 @@ public class MachineBlock extends Block {
                                  InteractionHand hand, BlockHitResult hit) {
         if (hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
         if (player instanceof ServerPlayer sp) {
-            switch (kind) {
-                case WORKBENCH -> sp.openMenu(new SimpleMenuProvider(
-                        (id, inv, p) -> new WorkbenchMenu(id, inv), Component.literal("ИИ-верстак")));
-                case COMPILER -> Compiler.start(sp);
-                case DECOMPILER -> Decompiler.run(sp);
-            }
+            String title = switch (kind) {
+                case WORKBENCH -> "ИИ Верстак";
+                case COMPILER -> "Инженерный стол";
+                case DECOMPILER -> "Деконструктор";
+            };
+            sp.openMenu(new SimpleMenuProvider((id, inv, p) -> switch (kind) {
+                case WORKBENCH -> new WorkbenchMenu(id, inv);
+                case COMPILER -> new Compiler(id, inv);
+                case DECOMPILER -> new Decompiler(id, inv);
+            }, Component.literal(title)));
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
     }

@@ -1,1 +1,1 @@
-{"block.aiworkshop.ai_workbench": "ИИ-верстак", "block.aiworkshop.compiler": "Компилятор предметов", "block.aiworkshop.decompiler": "Разкомпилятор", "item.aiworkshop.ai_item": "Предмет ИИ", "block.aiworkshop.ai_block": "Блок ИИ"}
+{"block.aiworkshop.ai_workbench": "ИИ Верстак", "block.aiworkshop.compiler": "Инженерный стол", "block.aiworkshop.decompiler": "Деконструктор", "block.aiworkshop.ai_block": "Блок ИИ", "item.aiworkshop.ai_item": "Предмет ИИ", "item.aiworkshop.shard": "Осколок (%s)", "item.aiworkshop.atom": "Атом (%s)"}

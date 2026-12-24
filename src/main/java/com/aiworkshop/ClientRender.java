@@ -2,6 +2,9 @@ package com.aiworkshop;
 
 import com.mojang.blaze3d.vertex.*;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.MenuScreens;
+import net.minecraftforge.client.event.RegisterColorHandlersEvent;
+import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
 import net.minecraft.client.renderer.*;
 import net.minecraft.nbt.*;
 import net.minecraft.resources.ResourceLocation;
@@ -27,6 +30,20 @@ public class ClientRender {
             }
         };
         return item;
+    }
+
+    @SubscribeEvent
+    public static void setup(FMLClientSetupEvent e) {
+        e.enqueueWork(() -> {
+            MenuScreens.register(AiWorkshop.WORKBENCH_MENU.get(), Screens.Workbench::new);
+            MenuScreens.register(AiWorkshop.COMPILER_MENU.get(), Screens.Engineer::new);
+            MenuScreens.register(AiWorkshop.DECOMPILER_MENU.get(), Screens.Decon::new);
+        });
+    }
+
+    @SubscribeEvent
+    public static void colors(RegisterColorHandlersEvent.Item e) {
+        e.register((stack, layer) -> PartItem.color(stack), AiWorkshop.SHARD.get(), AiWorkshop.ATOM.get());
     }
 
     @SubscribeEvent
