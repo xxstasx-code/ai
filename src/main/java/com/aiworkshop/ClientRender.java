@@ -78,11 +78,30 @@ public class ClientRender {
                             v[6], ALL_SIDES, light, overlay);
             }
             pose.popPose();
+        } else if (pix.length == 256 && stack.getItem() == AiWorkshop.AI_BLOCK_ITEM.get()) {
+            cube(out, pose, pix, light, overlay);
         } else if (pix.length == 256) {
             sprite(out, pose, pix, light, overlay);
         } else {
             box(out, pose, .25f, .25f, .25f, .75f, .75f, .75f, 0xAA00FF, ALL_SIDES, light, overlay);
         }
+    }
+
+    /** Блок: та же картинка на всех шести гранях. */
+    private static void cube(VertexConsumer out, PoseStack pose, int[] pix, int light, int overlay) {
+        int fill = 0x808080;
+        for (int p : pix) if (p != 0) { fill = p & 0xFFFFFF; break; }
+        for (int row = 0; row < 16; row++)
+            for (int col = 0; col < 16; col++) {
+                int color = pix[row * 16 + col] == 0 ? fill : pix[row * 16 + col] & 0xFFFFFF;
+                float a = col / 16f, b = a + 1 / 16f, c = (15 - row) / 16f, d = c + 1 / 16f;
+                quad(out, pose, color, light, overlay, 0, 0, 1, new float[] {a,c,1, b,c,1, b,d,1, a,d,1});
+                quad(out, pose, color, light, overlay, 0, 0, -1, new float[] {1-a,c,0, 1-b,c,0, 1-b,d,0, 1-a,d,0});
+                quad(out, pose, color, light, overlay, 1, 0, 0, new float[] {1,c,1-a, 1,c,1-b, 1,d,1-b, 1,d,1-a});
+                quad(out, pose, color, light, overlay, -1, 0, 0, new float[] {0,c,a, 0,c,b, 0,d,b, 0,d,a});
+                quad(out, pose, color, light, overlay, 0, 1, 0, new float[] {a,1,1-c, b,1,1-c, b,1,1-d, a,1,1-d});
+                quad(out, pose, color, light, overlay, 0, -1, 0, new float[] {a,0,c, b,0,c, b,0,d, a,0,d});
+            }
     }
 
     /** Картинка 16x16 толщиной в один пиксель, как у обычных предметов. */

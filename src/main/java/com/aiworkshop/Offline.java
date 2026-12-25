@@ -75,17 +75,18 @@ final class Offline {
         if (shape != null) spec.addProperty("shape", shape);
         if (words(goal(wish)).contains(" блок")) spec.addProperty("block", true);
         Map<String, Integer> need = inherited(grid); // прежние свойства предметов сохраняются
-        need.putAll(requested(wish));
+        if (!Scripts.any(spec)) need.putAll(requested(wish)); // своё поведение от ИИ не дублируем
         if (spec.has("abilities") && spec.get("abilities").isJsonArray())
             for (JsonElement e : spec.getAsJsonArray("abilities")) {
                 if (!e.isJsonObject()) continue;
                 Abilities.Ability a = Abilities.find(ItemFactory.str(e.getAsJsonObject(), "type", 30));
                 if (a != null) need.putIfAbsent(a.id(), ItemFactory.num(e.getAsJsonObject(), "power", 1, 5, 2));
             }
-        if (need.isEmpty()) need.put("damage", 2);
+        if (need.isEmpty() && !Scripts.any(spec)) need.put("damage", 2);
         spec.add("abilities", list(need));
         Integer color = colorWord(wish);
-        if (color != null) spec.add("colors", colors(String.format("%06X", color), accent(need)));
+        if (color != null && !spec.has("pixels") && !spec.has("draw"))
+            spec.add("colors", colors(String.format("%06X", color), accent(need)));
     }
 
     private static String words(String wish) {
@@ -142,13 +143,61 @@ final class Offline {
     static List<ItemStack> examples() {
         return List.of(
                 example("spear", "Огненное копьё", "4AEDD9", "в наконечнике тлеет уголёк", "fire:2", "reach:1"),
-                example("hammer", "Молот грозы", "8FA3B8", "в бойке заперта буря", "lightning:1", "knockback:3"),
                 example("pickaxe", "Кирка проходчика", "D8D8D8", "помнит форму целой шахты", "area:1", "mining:2"),
-                example("sword", "Клинок вампира", "B0202F", "клинок всегда голоден", "vampirism:3", "damage:2"),
-                example("staff", "Посох странника", "1E8C7A", "внутри жемчуг Края", "teleport:3"),
-                example("wand", "Жезл пламени", "FF6A00", "сердцевина из стержня ифрита", "fireball:1"),
-                example("wand", "Вибро-жезл", "8E44AD", "внутри крутится моторчик", "vibrate:1", "heal:1"),
-                example("ring", "Кольцо ветра", "F2F2F2", "легче пера", "move_speed:3", "slow_falling:1"));
+                custom("""
+                    {"name":"Кото-пушка","description":"Стреляет котами","reason":"внутри очень недовольный кот",
+                     "draw":[{"type":"rect","from":[2,6],"to":[11,8],"color":"#6E6E78"},
+                             {"type":"rect","from":[11,5],"to":[13,9],"color":"#B9B9C4"},
+                             {"type":"line","from":[4,9],"to":[3,13],"r":2,"color":"#8B5A2B"},
+                             {"type":"circle","from":[7,4],"r":1,"color":"#E8A13A"}],
+                     "scripts":[{"on":"use","cooldown":1,"text":"стреляет котами",
+                       "commands":["aishoot minecraft:cat 1.6","playsound minecraft:entity.cat.ambient player @a ~ ~ ~"]}]}"""),
+                custom("""
+                    {"name":"Тостер","description":"Выдаёт хлеб","reason":"внутри всегда есть свежий ломтик",
+                     "model":[{"from":[2,0,4],"to":[14,8,12],"color":"#C8C8D0"},
+                              {"from":[4,8,5],"to":[12,11,7],"color":"#C68E4A"},
+                              {"from":[4,8,9],"to":[12,11,11],"color":"#D9A45B"},
+                              {"from":[14,3,7],"to":[15,6,9],"color":"#2B2B2B"}],
+                     "scripts":[{"on":"use","cooldown":10,"text":"поджаривает и выдаёт хлеб",
+                       "commands":["give @s minecraft:bread 1","playsound minecraft:block.lever.click player @a ~ ~ ~"]}]}"""),
+                custom("""
+                    {"name":"Метеоритный жезл","description":"Роняет метеор туда, куда смотришь","reason":"в нём осколок звезды",
+                     "draw":[{"type":"line","from":[2,14],"to":[10,6],"color":"#5B3A8E"},
+                             {"type":"circle","from":[11,4],"r":2,"color":"#FF7A1A"},
+                             {"type":"dot","from":[11,4],"color":"#FFE66B"}],
+                     "scripts":[{"on":"use_at","cooldown":5,"text":"вызывает метеор",
+                       "commands":["summon minecraft:fireball ~ ~25 ~ {ExplosionPower:2b,power:[0.0,-0.1,0.0]}"]}]}"""),
+                custom("""
+                    {"name":"Реактивный кристалл","description":"Рывок вперёд и мягкая посадка","reason":"внутри сжатый воздух",
+                     "draw":[{"type":"line","from":[8,2],"to":[4,8],"r":2,"color":"#6FE3FF"},
+                             {"type":"line","from":[8,2],"to":[11,8],"r":2,"color":"#6FE3FF"},
+                             {"type":"rect","from":[5,8],"to":[11,10],"color":"#2A9DC4"},
+                             {"type":"line","from":[7,12],"to":[7,14],"color":"#FF8C1A"}],
+                     "scripts":[{"on":"use","cooldown":3,"text":"рывок по взгляду",
+                       "commands":["aimotion 1.6 0.8","effect give @s minecraft:slow_falling 6 0 true",
+                                   "particle minecraft:cloud ~ ~ ~ 0.3 0.1 0.3 0.05 30"]}]}"""),
+                custom("""
+                    {"name":"Магнит","description":"Притягивает вещи и опыт","reason":"намагничен молнией",
+                     "draw":[{"type":"rect","from":[3,3],"to":[5,11],"color":"#D62828"},
+                             {"type":"rect","from":[10,3],"to":[12,11],"color":"#D62828"},
+                             {"type":"rect","from":[5,9],"to":[10,11],"color":"#D62828"},
+                             {"type":"rect","from":[3,3],"to":[5,4],"color":"#E8E8E8"},
+                             {"type":"rect","from":[10,3],"to":[12,4],"color":"#E8E8E8"}],
+                     "scripts":[{"on":"held","cooldown":0,"text":"тянет всё к себе",
+                       "commands":["tp @e[type=item,distance=..8] @s","tp @e[type=experience_orb,distance=..8] @s"]}]}"""),
+                custom("""
+                    {"name":"Камень жизни","description":"Лечит при нажатии","reason":"в камне бьётся сердце","block":true,
+                     "colors":["#3FAE5A","#FFFFFF","#1E5E30"],
+                     "pixels":["cccccccccccccccc","caaaaaaaaaaaaaac","caaaaaaaaaaaaaac","caaaaaabbaaaaaac",
+                               "caaaaaabbaaaaaac","caaaaaabbaaaaaac","caaabbbbbbbbaaac","caaabbbbbbbbaaac",
+                               "caaaaaabbaaaaaac","caaaaaabbaaaaaac","caaaaaabbaaaaaac","caaaaaaaaaaaaaac",
+                               "caaaaaaaaaaaaaac","caaaaaaaaaaaaaac","caaaaaaaaaaaaaac","cccccccccccccccc"],
+                     "scripts":[{"on":"use","cooldown":8,"text":"лечит того, кто нажал",
+                       "commands":["effect give @p minecraft:regeneration 5 2","particle minecraft:heart ~ ~1 ~ 0.5 0.3 0.5 0.1 8"]}]}"""));
+    }
+
+    private static ItemStack custom(String json) {
+        return ItemFactory.create(JsonParser.parseString(json).getAsJsonObject());
     }
 
     private static ItemStack example(String shape, String name, String color, String reason, String... abilities) {

@@ -10,6 +10,7 @@ import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.common.extensions.IForgeMenuType;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -78,9 +79,12 @@ public class AiWorkshop {
         TABS.register(bus);
         MinecraftForge.EVENT_BUS.register(new Abilities());
         MinecraftForge.EVENT_BUS.addListener(this::unlockRecipes);
+        MinecraftForge.EVENT_BUS.addListener(this::registerCommands);
         Net.register();
         AiClient.ensureConfig();
     }
+
+    private void registerCommands(RegisterCommandsEvent e) { Scripts.register(e.getDispatcher()); }
 
     private void unlockRecipes(PlayerEvent.PlayerLoggedInEvent e) {
         if (e.getEntity() instanceof ServerPlayer p) p.awardRecipesByKey(new ResourceLocation[] {

@@ -1,6 +1,7 @@
 package com.aiworkshop;
 
 import com.google.gson.JsonObject;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
@@ -10,7 +11,7 @@ import java.util.List;
 /** Инженерный стол: предметы в сетке + пожелание текстом = новый предмет. */
 class Compiler extends GridMenu {
     private static final String SYSTEM = "Ты ИИ-инженер в Minecraft. Игрок кладёт предметы в сетку и пишет пожелание. "
-            + "Сделай один предмет, который выполняет пожелание. Если предмет в сетке один, улучши именно его. "
+            + "Сделай один предмет, который точно выполняет пожелание, даже самое необычное. Если предмет в сетке один, улучши именно его. "
             + ItemFactory.RULES + " Ответ только JSON одного предмета.";
 
     Compiler(int id, Inventory inv) { super(AiWorkshop.COMPILER_MENU.get(), id, inv, 8); }
@@ -24,22 +25,40 @@ class Compiler extends GridMenu {
             Net.say(player, "Сначала опустошите контейнер");
             return;
         }
-        ask(player, SYSTEM, "Сетка 3x3:\n" + grid + "Пожелание игрока: " + wish, ItemFactory.schema(false), json -> {
+        String request = "Сетка 3x3:\n" + grid + "Пожелание игрока: " + wish;
+        if (only != null && Abilities.data(only).contains("scripts"))
+            request += "\nСейчас предмет уже умеет: " + Scripts.toJson(Abilities.data(only));
+        String low = wish.toLowerCase();
+        boolean solid = low.contains("3д") || low.contains("3d") || low.contains("объемн") || low.contains("объёмн")
+                || low.contains("модел");
+        ask(player, SYSTEM, request, ItemFactory.schema(false, solid), json -> {
             Offline.require(json, only, gridStacks(), wish);
             return List.of(build(only, json, wish));
         }, () -> Offline.engineer(only, gridStacks(), wish));
     }
 
     private ItemStack build(ItemStack only, JsonObject spec, String wish) {
-        if (only != null && ItemFactory.keepsBase(only) && !ItemFactory.isBlock(spec)) return ItemFactory.decorate(only, spec);
+        if (only != null) { // при улучшении прежнее поведение и бонусы сохраняются
+            Scripts.keep(spec, Abilities.data(only));
+            if (!spec.has("attributes")) spec.add("attributes", ItemFactory.attributesToJson(Abilities.data(only)));
+        }
+        if (only != null && ItemFactory.keepsBase(only) && !ItemFactory.isBlock(spec))
+            return ItemFactory.decorate(only, spec);
         ItemStack result = ItemFactory.create(spec);
-        // вид уже созданного ИИ-предмета меняется, только если об этом просили
-        if (only != null && only.getItem() == AiWorkshop.AI_ITEM.get()
-                && Offline.shapeWord(wish) == null && Offline.colorWord(wish) == null) {
-            int[] old = Abilities.data(only).getIntArray("pix");
-            if (old.length == 256) result.getOrCreateTagElement(Abilities.TAG).putIntArray("pix", old);
+        // вид уже созданного ИИ-предмета сохраняется, если переделать его не просили
+        if (only != null && only.getItem() == AiWorkshop.AI_ITEM.get() && !restyle(wish)) {
+            CompoundTag old = Abilities.data(only), now = result.getOrCreateTagElement(Abilities.TAG);
+            if (old.contains("pix")) now.putIntArray("pix", old.getIntArray("pix"));
+            if (old.contains("model")) now.put("model", old.get("model").copy());
         }
         return result;
+    }
+
+    private static boolean restyle(String wish) {
+        String w = wish.toLowerCase();
+        for (String word : new String[] {"выгляд", "внешн", "цвет", "текстур", "нарисуй", "форм", "модел", "похож", "преврати"})
+            if (w.contains(word)) return true;
+        return Offline.shapeWord(wish) != null || Offline.colorWord(wish) != null;
     }
 
     /** Единственный предмет в сетке или null, если их несколько. */

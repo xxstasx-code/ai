@@ -1,7 +1,11 @@
 package com.aiworkshop;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /** Формы предметов и рисование их текстур 16x16. */
 final class Sprites {
@@ -117,14 +121,15 @@ final class Sprites {
         return out;
     }
 
-    /** 256 пикселей ARGB, 0 - прозрачный. */
+    /** 256 пикселей ARGB, 0 - прозрачный. Рисунок ИИ важнее шаблона; шаблон - только запасной вариант. */
     static int[] paint(Shape shape, int[] colors, JsonObject spec) {
-        String[] rows = custom(spec);
-        if (rows == null) rows = shape.rows();
+        int[] own = pixels(spec);
+        if (own == null) own = figures(spec);
+        if (own != null) return own;
         int[] out = new int[256];
         for (int y = 0; y < 16; y++)
             for (int x = 0; x < 16; x++) {
-                int rgb = switch (rows[y].charAt(x)) {
+                int rgb = switch (shape.rows()[y].charAt(x)) {
                     case 'a' -> colors[0];
                     case 'b' -> mix(colors[0], 0xFFFFFF, 0.45f);
                     case 'o' -> mix(colors[0], 0, 0.55f);
@@ -138,20 +143,83 @@ final class Sprites {
         return out;
     }
 
-    /** Своя картинка от ИИ, если она годится. */
-    private static String[] custom(JsonObject spec) {
+    /** Картинка по пикселям: '.' пусто, буквы a, b, c... - цвета по порядку. Неровные строки не помеха. */
+    private static int[] pixels(JsonObject spec) {
         if (!spec.has("pixels") || !spec.get("pixels").isJsonArray()) return null;
-        JsonArray a = spec.getAsJsonArray("pixels");
-        if (a.size() != 16) return null;
-        String[] rows = new String[16];
+        List<Integer> palette = new ArrayList<>();
+        if (spec.has("colors") && spec.get("colors").isJsonArray())
+            for (JsonElement e : spec.getAsJsonArray("colors"))
+                if (e.isJsonPrimitive()) palette.add(hex(e.getAsString(), 0x808080));
+        JsonArray rows = spec.getAsJsonArray("pixels");
+        int[] out = new int[256];
         int filled = 0;
-        for (int i = 0; i < 16; i++) {
-            if (!a.get(i).isJsonPrimitive()) return null;
-            rows[i] = a.get(i).getAsString();
-            if (rows[i].length() != 16) return null;
-            for (char c : rows[i].toCharArray()) if ("obahgc".indexOf(c) >= 0) filled++;
+        for (int y = 0; y < 16 && y < rows.size(); y++) {
+            if (!rows.get(y).isJsonPrimitive()) continue;
+            String row = rows.get(y).getAsString();
+            for (int x = 0; x < 16 && x < row.length(); x++) {
+                int index = Character.toLowerCase(row.charAt(x)) - 'a';
+                if (index < 0 || index >= palette.size()) continue;
+                out[y * 16 + x] = 0xFF000000 | palette.get(index);
+                filled++;
+            }
         }
-        return filled >= 12 ? rows : null;
+        return filled >= 12 ? out : null;
+    }
+
+    /** Картинка из линий, прямоугольников и кругов: так рисуют и слабые модели. */
+    private static int[] figures(JsonObject spec) {
+        if (!spec.has("draw") || !spec.get("draw").isJsonArray()) return null;
+        int[] out = new int[256];
+        for (JsonElement e : spec.getAsJsonArray("draw")) {
+            try {
+                JsonObject f = e.getAsJsonObject();
+                int color = 0xFF000000 | hex(f.get("color").getAsString(), 0x808080);
+                JsonArray from = f.getAsJsonArray("from");
+                JsonArray to = f.has("to") && f.get("to").isJsonArray() ? f.getAsJsonArray("to") : from;
+                int x0 = coordinate(from, 0), y0 = coordinate(from, 1), x1 = coordinate(to, 0), y1 = coordinate(to, 1);
+                int r = f.has("r") ? Math.max(0, Math.min(8, f.get("r").getAsInt())) : 1;
+                String type = f.get("type").getAsString();
+                if (type.equals("rect")) {
+                    for (int y = Math.min(y0, y1); y <= Math.max(y0, y1); y++)
+                        for (int x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) dot(out, x, y, color);
+                } else if (type.equals("circle")) {
+                    for (int y = -r; y <= r; y++)
+                        for (int x = -r; x <= r; x++) if (x * x + y * y <= r * r + r) dot(out, x0 + x, y0 + y, color);
+                } else {
+                    int steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+                    for (int i = 0; i <= steps; i++) {
+                        float t = steps == 0 ? 0 : (float) i / steps;
+                        int x = Math.round(x0 + (x1 - x0) * t), y = Math.round(y0 + (y1 - y0) * t);
+                        dot(out, x, y, color);
+                        if (r > 1) dot(out, x + 1, y, color); // толстая линия
+                    }
+                }
+            } catch (Exception ignored) { } // пропускаем кривую фигуру
+        }
+        int filled = 0;
+        for (int p : out) if (p != 0) filled++;
+        return filled >= 8 ? outline(out) : null;
+    }
+
+    private static int coordinate(JsonArray point, int i) {
+        return Math.max(-8, Math.min(23, point.get(i).getAsInt()));
+    }
+
+    private static void dot(int[] out, int x, int y, int color) {
+        if (x >= 0 && x < 16 && y >= 0 && y < 16) out[y * 16 + x] = color;
+    }
+
+    /** Тёмный контур, как у обычных предметов Minecraft. */
+    private static int[] outline(int[] in) {
+        int[] out = in.clone();
+        for (int i = 0; i < 256; i++) {
+            if (in[i] != 0) continue;
+            int x = i % 16, y = i / 16;
+            int near = x > 0 && in[i - 1] != 0 ? in[i - 1] : x < 15 && in[i + 1] != 0 ? in[i + 1]
+                    : y > 0 && in[i - 16] != 0 ? in[i - 16] : y < 15 && in[i + 16] != 0 ? in[i + 16] : 0;
+            if (near != 0) out[i] = 0xFF000000 | mix(near & 0xFFFFFF, 0, 0.6f);
+        }
+        return out;
     }
 
     private static int mix(int a, int b, float t) {

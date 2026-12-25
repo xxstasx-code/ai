@@ -23,7 +23,7 @@ class WorkbenchMenu extends GridMenu {
         if (id != ASK) return super.clickMenuButton(player, id);
         String grid = describe();
         if (player instanceof ServerPlayer sp && grid != null)
-            ask(sp, SYSTEM, grid, ItemFactory.schema(true), json -> {
+            ask(sp, SYSTEM, grid, ItemFactory.schema(true, false), json -> {
                 List<ItemStack> out = new ArrayList<>();
                 for (JsonElement e : json.getAsJsonArray("results")) out.add(ItemFactory.create(e.getAsJsonObject()));
                 return out;

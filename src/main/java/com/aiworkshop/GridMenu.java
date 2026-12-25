@@ -65,10 +65,22 @@ abstract class GridMenu extends MachineMenu {
         if (grid == null || status.get() == THINKING) return;
         clearOptions();
         status.set(THINKING);
+        send(player, grid, system, user, schema, build, offline, true);
+    }
+
+    private void send(ServerPlayer player, String grid, String system, String user, JsonObject schema,
+                      Function<JsonObject, List<ItemStack>> build, Supplier<JsonObject> offline, boolean mayRetry) {
         AiClient.ask(player.server, system, user, schema, json -> {
+            String original = json.toString();
+            String problems = Scripts.clean(player.server, json);
+            if (mayRetry && !problems.isEmpty() && player.containerMenu == this && grid.equals(describe())) {
+                send(player, grid, system, user + "\nТвой прошлый ответ: " + original + "\nЭти команды не работают:\n"
+                        + problems + "Верни весь JSON заново, исправив команды.", schema, build, offline, false);
+                return;
+            }
             List<ItemStack> list = make(build, json);
             if (list.isEmpty()) deliver(player, grid, make(build, offline.get()), "ИИ ответил непонятно, сделано без него");
-            else deliver(player, grid, list, "");
+            else deliver(player, grid, list, problems.isEmpty() ? "" : "Часть команд ИИ не заработала и убрана");
         }, error -> deliver(player, grid, make(build, offline.get()), "ИИ недоступен, сделано без него. " + error));
     }
 

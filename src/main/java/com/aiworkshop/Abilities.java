@@ -3,6 +3,9 @@ package com.aiworkshop;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
@@ -18,8 +21,10 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.ForgeMod;
+import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.event.ItemAttributeModifierEvent;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
@@ -27,7 +32,9 @@ import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /** Свойства предметов: список и то, как они работают в игре. */
@@ -102,6 +109,12 @@ public class Abilities {
         add(e, Attributes.LUCK, "luck", t.getInt("luck"));
         add(e, ForgeMod.BLOCK_REACH.get(), "block_reach", reach);
         add(e, ForgeMod.ENTITY_REACH.get(), "entity_reach", reach);
+        ListTag own = t.getList("attr", Tag.TAG_COMPOUND); // любые атрибуты, придуманные ИИ
+        for (int i = 0; i < own.size(); i++) {
+            ResourceLocation id = ResourceLocation.tryParse(own.getCompound(i).getString("id"));
+            Attribute attribute = id == null ? null : ForgeRegistries.ATTRIBUTES.getValue(id);
+            if (attribute != null) add(e, attribute, "attr" + i, own.getCompound(i).getDouble("amount"));
+        }
     }
 
     private static void add(ItemAttributeModifierEvent e, Attribute attribute, String key, double value) {
@@ -113,7 +126,7 @@ public class Abilities {
     @SubscribeEvent
     public void onHit(LivingHurtEvent e) {
         // только обычный удар: взрывы и молнии предмета не должны запускать его свойства снова
-        if (!e.getSource().is(DamageTypes.PLAYER_ATTACK) || !(e.getSource().getEntity() instanceof Player p)) return;
+        if (Scripts.running || !e.getSource().is(DamageTypes.PLAYER_ATTACK) || !(e.getSource().getEntity() instanceof Player p)) return;
         ItemStack held = p.getMainHandItem();
         CompoundTag t = held.getTagElement(TAG);
         if (t == null || !(p.level() instanceof ServerLevel level)) return;
@@ -126,6 +139,7 @@ public class Abilities {
         if (t.contains("knockback"))
             target.knockback(0.5 * t.getInt("knockback"), p.getX() - target.getX(), p.getZ() - target.getZ());
         if (t.contains("vampirism")) p.heal(t.getInt("vampirism"));
+        if (p instanceof ServerPlayer server) Scripts.run(server, held, "hit", target, target.position());
         if (p.getCooldowns().isOnCooldown(held.getItem())) return;
         if (t.contains("lightning")) { // вспышка без своего урона, чтобы не задеть игрока
             bolt(level, target.position(), true);
@@ -182,20 +196,30 @@ public class Abilities {
                 wait = Math.max(wait, 40);
             }
         }
-        if (wait > 0) {
-            p.swing(e.getHand(), true);
-            p.getCooldowns().addCooldown(stack.getItem(), wait);
-        }
+        int scripted = Scripts.run(p, stack, "use", p, p.position())
+                + Scripts.run(p, stack, "use_at", p, p.pick(48, 0, false).getLocation());
+        if (wait > 0) p.getCooldowns().addCooldown(stack.getItem(), wait);
+        if (wait > 0 || scripted > 0) p.swing(e.getHand(), true);
     }
 
     private static void effect(Player p, MobEffect effect, int ticks, int strength) {
         p.addEffect(new MobEffectInstance(effect, ticks, Math.max(0, strength - 1)));
     }
 
+    private final Set<UUID> sneaking = new HashSet<>();
+
+    @SubscribeEvent
+    public void onJump(LivingEvent.LivingJumpEvent e) {
+        if (e.getEntity() instanceof ServerPlayer p) Scripts.run(p, p.getMainHandItem(), "jump", p, p.position());
+    }
+
     @SubscribeEvent
     public void onTick(TickEvent.PlayerTickEvent e) {
-        Player p = e.player;
-        if (e.phase != TickEvent.Phase.END || p.level().isClientSide || p.tickCount % 20 != 0) return;
+        if (e.phase != TickEvent.Phase.END || !(e.player instanceof ServerPlayer p)) return;
+        if (!p.isShiftKeyDown()) sneaking.remove(p.getUUID());
+        else if (sneaking.add(p.getUUID())) Scripts.run(p, p.getMainHandItem(), "sneak", p, p.position());
+        if (p.tickCount % 20 != 0) return;
+        Scripts.run(p, p.getMainHandItem(), "held", p, p.position());
         CompoundTag t = p.getMainHandItem().getTagElement(TAG);
         if (t == null) return;
         if (t.contains("night_vision")) effect(p, MobEffects.NIGHT_VISION, 260, 1);
@@ -214,9 +238,10 @@ public class Abilities {
 
     @SubscribeEvent
     public void onBreak(BlockEvent.BreakEvent e) {
-        if (digging || !(e.getPlayer() instanceof ServerPlayer p) || p.isShiftKeyDown()) return;
+        if (digging || !(e.getPlayer() instanceof ServerPlayer p)) return;
         ItemStack held = p.getMainHandItem();
-        if (!data(held).contains("area")) return;
+        Scripts.run(p, held, "break", p, Vec3.atCenterOf(e.getPos()));
+        if (p.isShiftKeyDown() || !data(held).contains("area")) return;
         Vec3 look = p.getLookAngle();
         Direction.Axis axis = Direction.getNearest(look.x, look.y, look.z).getAxis();
         digging = true;

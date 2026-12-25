@@ -54,11 +54,11 @@ final class AiClient {
                 body.add("format", schema); // ответ строго по форме предмета
                 body.addProperty("keep_alive", "30m");
                 JsonObject options = new JsonObject();
-                options.addProperty("num_ctx", 8192);
+                options.addProperty("num_ctx", 12288);
                 body.add("options", options);
                 messages.add(message("system", system));
             } else {
-                body.addProperty("max_tokens", 4000);
+                body.addProperty("max_tokens", 8000);
                 body.addProperty("system", system);
             }
             messages.add(message("user", user));
@@ -67,7 +67,7 @@ final class AiClient {
             String url = local ? cfg.getProperty("ollama_url", "http://127.0.0.1:11434").trim() + "/api/chat"
                     : "https://api.anthropic.com/v1/messages";
             var builder = HttpRequest.newBuilder(URI.create(url))
-                    .timeout(Duration.ofSeconds(300))
+                    .timeout(Duration.ofSeconds(600))
                     .header("content-type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8));
             if (!local) builder.header("x-api-key", key).header("anthropic-version", "2023-06-01");
@@ -85,7 +85,7 @@ final class AiClient {
                             why.append(t.getClass().getSimpleName());
                             if (t.getMessage() != null) why.append(": ").append(t.getMessage());
                         }
-                        fail.accept(slow ? "ИИ не ответил за 5 минут, возьмите модель поменьше"
+                        fail.accept(slow ? "ИИ не ответил за 10 минут, возьмите модель поменьше"
                                 : "Нет связи с " + url + " (" + why + ")");
                         return;
                     }
