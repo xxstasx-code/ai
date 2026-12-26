@@ -3,60 +3,41 @@ package com.aiworkshop;
 import com.google.gson.*;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.*;
 
 /** Встроенный генератор: работает без нейросети и дополняет её ответы по словам игрока. */
 final class Offline {
-    /** Часть названия предмета, материал, цвет, свойство. */
-    private static final String[][] MATERIALS = {
-        {"netherite", "из незерита", "5A4A4E", "damage"}, {"diamond", "из алмаза", "4AEDD9", "damage"},
-        {"emerald", "из изумруда", "17C55A", "luck"}, {"gold", "из золота", "F9D849", "attack_speed"},
-        {"iron", "из железа", "D8D8D8", "damage"}, {"copper", "из меди", "E77C56", "lightning"},
-        {"redstone", "из редстоуна", "D11F1F", "attack_speed"}, {"lapis", "из лазурита", "2B50C8", "luck"},
-        {"amethyst", "из аметиста", "A06CD5", "reach"}, {"quartz", "из кварца", "EDE6DC", "damage"},
-        {"obsidian", "из обсидиана", "3B2754", "armor"}, {"blaze", "из пламени", "FF8C1A", "fire"},
-        {"magma", "из магмы", "D9480F", "fire"}, {"lava", "из лавы", "FF6A00", "fire"},
-        {"fire_charge", "из огня", "FF6A00", "fireball"}, {"gunpowder", "из пороха", "6B6B6B", "explosion"},
-        {"tnt", "из динамита", "C0392B", "explosion"}, {"ender", "из Края", "1E8C7A", "teleport"},
-        {"slime", "из слизи", "6BCB4A", "jump"}, {"sugar", "из сахара", "F5F5F5", "speed"},
-        {"apple", "из яблока", "E23D3D", "heal"}, {"ghast", "из слезы гаста", "CFE8F0", "heal"},
-        {"feather", "из перьев", "F0F0F0", "slow_falling"}, {"phantom", "из мембраны", "B7C4E0", "slow_falling"},
-        {"spider", "из паучьего глаза", "8A2440", "poison"}, {"glow", "из светопыли", "FFD65A", "night_vision"},
-        {"prismarine", "из призмарина", "5BA89A", "water_breathing"}, {"ice", "из льда", "9BD4FF", "slow"},
-        {"snow", "из снега", "EFFBFF", "slow"}, {"bone", "из кости", "E8E4D0", "knockback"},
-        {"stone", "из камня", "8A8A8A", "knockback"}, {"stick", "из дерева", "9C6B30", ""},
-        {"plank", "из дерева", "B8945F", ""}, {"log", "из дерева", "6B5030", ""}, {"wood", "из дерева", "9C6B30", ""}
-    };
-
     private static final String[][] COLORS = {
         {" красн", "E23D3D"}, {" син", "2F5BD0"}, {" голуб", "4AEDD9"}, {" зелен", "2EAD4B"}, {" зелён", "2EAD4B"},
         {" желт", "F6D32D"}, {" жёлт", "F6D32D"}, {" золот", "F9D849"}, {" черн", "2A2A2A"}, {" чёрн", "2A2A2A"},
         {" бел", "F2F2F2"}, {" фиолет", "8E44AD"}, {" оранж", "FF8C1A"}, {" розов", "FF77B0"}, {" серебр", "D8D8D8"}
     };
 
-    static JsonObject workbench(List<ItemStack> grid) {
-        List<String> paths = paths(grid);
-        int sticks = Collections.frequency(paths, "stick");
-        int others = paths.size() - sticks;
-        String shapes;
-        if (others == 0) shapes = "spear stick stakes";
-        else if (sticks == 0) shapes = others >= 4 ? "hammer orb ring" : "orb gem ring";
-        else shapes = others >= 3 ? "pickaxe hammer axe" : others == 2 ? "sword axe scythe" : "sword spear dagger";
+    /** Для обычных вещей (броня, еда) нужен один вариант: сам предмет плюс свойства ингредиентов. */
+    static JsonObject workbench(Logic.Analysis a, List<ItemStack> grid, boolean vanilla) {
         JsonArray results = new JsonArray();
-        for (String id : shapes.split(" ")) results.add(spec(Sprites.shape(id), grid));
+        for (String shape : vanilla ? a.shapes().subList(0, 1) : a.shapes()) {
+            JsonObject s = spec(Sprites.shape(shape), a, grid);
+            if (vanilla) {
+                s.remove("name");
+                s.remove("description");
+                s.remove("reason");
+                s.add("abilities", list(a.specials()));
+            }
+            results.add(s);
+        }
         JsonObject out = new JsonObject();
         out.add("results", results);
         return out;
     }
 
     static JsonObject engineer(ItemStack only, List<ItemStack> grid, String wish) {
-        List<String> paths = paths(grid);
+        Logic.Analysis a = Logic.analyze(grid);
         String shape = shapeWord(wish);
         if (shape == null && only != null) shape = ItemFactory.shapeOf(only);
-        if (shape == null) shape = paths.contains("stick") ? "wand" : "gem";
-        JsonObject s = spec(Sprites.shape(shape), grid);
+        if (shape == null) shape = a.shapes().get(0);
+        JsonObject s = spec(Sprites.shape(shape), a, grid);
         if (only != null && !Abilities.data(only).getString("name").isEmpty())
             s.addProperty("name", Abilities.data(only).getString("name"));
         s.addProperty("description", "По желанию: " + (wish.length() > 90 ? wish.substring(0, 90) + "..." : wish));
@@ -71,7 +52,8 @@ final class Offline {
     /** Что игрок назвал словами, обязательно появляется в предмете, даже если ИИ это пропустил. */
     static void require(JsonObject spec, ItemStack only, List<ItemStack> grid, String wish) {
         String shape = shapeWord(wish);
-        if (shape == null && only != null) shape = ItemFactory.shapeOf(only);
+        if (shape == null && only != null && !ItemFactory.str(spec, "shape", 20).equals("custom"))
+            shape = ItemFactory.shapeOf(only);
         if (shape != null) spec.addProperty("shape", shape);
         if (words(goal(wish)).contains(" блок")) spec.addProperty("block", true);
         Map<String, Integer> need = inherited(grid); // прежние свойства предметов сохраняются
@@ -85,7 +67,7 @@ final class Offline {
         if (need.isEmpty() && !Scripts.any(spec)) need.put("damage", 2);
         spec.add("abilities", list(need));
         Integer color = colorWord(wish);
-        if (color != null && !spec.has("pixels") && !spec.has("draw"))
+        if (color != null && !spec.has("pixels") && Sprites.known(ItemFactory.str(spec, "shape", 20)))
             spec.add("colors", colors(String.format("%06X", color), accent(need)));
     }
 
@@ -216,67 +198,20 @@ final class Offline {
         return ItemFactory.create(s);
     }
 
-    private static JsonObject spec(Sprites.Shape shape, List<ItemStack> grid) {
-        List<String> paths = paths(grid);
-        String[] material = material(paths);
-        Map<String, Integer> abilities = specials(paths);
+    private static JsonObject spec(Sprites.Shape shape, Logic.Analysis a, List<ItemStack> grid) {
+        Map<String, Integer> abilities = new LinkedHashMap<>(a.specials());
+        abilities.merge(a.abilities().contains(shape.ability()) ? shape.ability() : "damage", 1, Math::max);
         inherited(grid).forEach((type, power) -> abilities.merge(type, power, Math::max));
-        abilities.merge(shape.ability(), 1, Math::max);
         JsonObject s = new JsonObject();
         s.addProperty("shape", shape.id());
-        s.addProperty("name", shape.noun() + " " + material[1]);
+        s.addProperty("name", shape.noun() + " " + a.from());
         s.addProperty("description", shape.about());
-        s.addProperty("reason", "свойства достались от ингредиентов");
+        s.addProperty("reason", a.why());
+        s.addProperty("tier", a.tier());
         s.addProperty("count", shape.id().equals("stakes") ? 4 : 1);
         s.add("abilities", list(abilities));
-        s.add("colors", colors(material[2], accent(abilities)));
+        s.add("colors", colors(a.color(), accent(abilities)));
         return s;
-    }
-
-    private static List<String> paths(List<ItemStack> grid) {
-        List<String> out = new ArrayList<>();
-        for (ItemStack s : grid) {
-            if (s.isEmpty()) continue;
-            String id = s.getItem() instanceof PartItem ? PartItem.source(s) // осколки считаются своим материалом
-                    : String.valueOf(ForgeRegistries.ITEMS.getKey(s.getItem()));
-            out.add(id.replace("minecraft:", ""));
-        }
-        return out;
-    }
-
-    private static boolean is(String path, String key) {
-        if (key.contains("_")) return path.contains(key);
-        for (String part : path.split("_"))
-            if (part.startsWith(key) || key.equals("stone") && part.endsWith(key)) return true;
-        return false;
-    }
-
-    private static String[] material(List<String> paths) {
-        String[] wood = null;
-        for (String p : paths)
-            for (String[] m : MATERIALS)
-                if (is(p, m[0])) {
-                    if (!m[3].isEmpty()) return m;
-                    wood = m;
-                    break;
-                }
-        if (wood != null) return wood;
-        int color = 0x808080 | (String.join(",", paths).hashCode() & 0x7F7F7F);
-        return new String[] {"", "из неведомого", String.format("%06X", color), ""};
-    }
-
-    private static Map<String, Integer> specials(List<String> paths) {
-        Map<String, Integer> out = new LinkedHashMap<>();
-        for (String p : paths) {
-            boolean first = true;
-            for (String[] m : MATERIALS)
-                if (!m[3].isEmpty() && is(p, m[0])) {
-                    if (first || !m[0].equals("stone")) out.merge(m[3], 1, Integer::sum);
-                    first = false;
-                }
-        }
-        out.replaceAll((k, v) -> Math.min(5, v));
-        return out;
     }
 
     private static JsonArray list(Map<String, Integer> abilities) {

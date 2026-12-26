@@ -6,6 +6,10 @@ import net.minecraft.nbt.*;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.*;
 
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
 /** Превращает описание (от ИИ или встроенного генератора) в предмет с видом и поведением. */
 final class ItemFactory {
     private static final String[] ROMAN = {"", "I", "II", "III", "IV", "V"};
@@ -15,19 +19,21 @@ final class ItemFactory {
         boolean block = isBlock(spec);
         ItemStack stack = new ItemStack(block ? AiWorkshop.AI_BLOCK_ITEM.get() : AiWorkshop.AI_ITEM.get());
         CompoundTag tag = stack.getOrCreateTagElement(Abilities.TAG);
+        boolean custom = !Sprites.known(str(spec, "shape", 20)); // своя вещь: рисунок вместо готовой формы
         Sprites.Shape shape = Sprites.shape(str(spec, "shape", 20));
+        float tier = spec.has("tier") ? spec.get("tier").getAsFloat() : 1; // сила материала
         int[] colors = Sprites.colors(spec);
         String name = str(spec, "name", 40);
-        tag.putString("name", name.isEmpty() ? shape.noun() : name);
-        tag.putString("shape", shape.id());
-        tag.putIntArray("pix", Sprites.paint(shape, colors, spec));
+        tag.putString("name", !name.isEmpty() ? name : custom ? "Вещь" : shape.noun());
+        tag.putString("shape", custom ? "custom" : shape.id());
+        tag.putIntArray("pix", Sprites.paint(shape, custom, colors, spec));
         String tool = str(spec, "tool", 10);
         boolean ownTool = !tool.isEmpty() && !tool.equals("none");
-        tag.putString("tool", ownTool ? tool : shape.tool());
-        tag.putFloat("base_damage", shape.damage());
-        tag.putFloat("base_speed", shape.speed());
-        tag.putFloat("base_reach", shape.reach());
-        boolean single = shape.single() || ownTool;
+        tag.putString("tool", ownTool ? tool : custom ? "" : shape.tool());
+        tag.putFloat("base_damage", custom ? 0 : shape.damage() * tier);
+        tag.putFloat("base_speed", custom ? 0 : shape.speed());
+        tag.putFloat("base_reach", custom ? 0 : shape.reach());
+        boolean single = !custom && shape.single() || ownTool;
         tag.putBoolean("single", single);
         if (spec.has("model") && spec.get("model").isJsonArray()) model(tag, spec.getAsJsonArray("model"));
         abilities(stack, spec);
@@ -37,6 +43,47 @@ final class ItemFactory {
 
     static boolean isBlock(JsonObject spec) {
         return spec.has("block") && spec.get("block").isJsonPrimitive() && spec.get("block").getAsBoolean();
+    }
+
+    /** Добавляет в описание готовые свойства, если их там ещё нет. */
+    static void addAbilities(JsonObject spec, Map<String, Integer> extra) {
+        JsonArray list = spec.has("abilities") && spec.get("abilities").isJsonArray()
+                ? spec.getAsJsonArray("abilities") : new JsonArray();
+        Set<String> has = new HashSet<>();
+        for (JsonElement e : list) if (e.isJsonObject()) has.add(str(e.getAsJsonObject(), "type", 30));
+        extra.forEach((type, power) -> {
+            if (has.contains(type)) return;
+            JsonObject o = new JsonObject();
+            o.addProperty("type", type);
+            o.addProperty("power", power);
+            list.add(o);
+        });
+        spec.add("abilities", list);
+    }
+
+    /** Приводит вариант с верстака к тому, что разрешает разбор сетки: логичная форма, материал, свойства. */
+    static void fit(JsonObject spec, Logic.Analysis a, Set<String> used) {
+        String shape = str(spec, "shape", 20);
+        if (!a.shapes().contains(shape) || used.contains(shape))
+            shape = a.shapes().stream().filter(x -> !used.contains(x)).findFirst().orElse(a.shapes().get(0));
+        used.add(shape);
+        spec.addProperty("shape", shape);
+        spec.addProperty("tier", a.tier());
+        JsonArray colors = new JsonArray();
+        colors.add(a.color());
+        colors.add("8B5A2B");
+        colors.add(a.accent());
+        spec.add("colors", colors);
+        for (String key : new String[] {"pixels", "draw", "model", "block", "tool", "attributes"}) spec.remove(key);
+        if (!a.magic()) spec.remove("scripts");
+        JsonArray allowed = new JsonArray();
+        if (spec.has("abilities") && spec.get("abilities").isJsonArray())
+            for (JsonElement e : spec.getAsJsonArray("abilities")) {
+                if (!e.isJsonObject()) continue;
+                Abilities.Ability ability = Abilities.find(str(e.getAsJsonObject(), "type", 30));
+                if (ability != null && a.abilities().contains(ability.id())) allowed.add(e);
+            }
+        spec.add("abilities", allowed);
     }
 
     /** Обычный предмет остаётся собой, но получает новые имя и свойства. */
@@ -70,6 +117,7 @@ final class ItemFactory {
     private static void abilities(ItemStack stack, JsonObject spec) {
         CompoundTag tag = stack.getOrCreateTagElement(Abilities.TAG);
         ListTag lore = new ListTag();
+        boolean wearable = stack.getItem() instanceof Equipable;
         line(lore, str(spec, "description", 120), ChatFormatting.GRAY);
         String reason = str(spec, "reason", 160);
         if (!reason.isEmpty()) line(lore, "Почему: " + reason, ChatFormatting.DARK_PURPLE);
@@ -80,7 +128,8 @@ final class ItemFactory {
                 if (a == null) continue;
                 int power = num(e.getAsJsonObject(), "power", 1, 5, 1);
                 tag.putInt(a.id(), power);
-                line(lore, a.when() + ": " + a.label() + " " + ROMAN[power], ChatFormatting.AQUA);
+                String when = wearable && a.when().equals("В руке") ? "Надето" : a.when();
+                line(lore, when + ": " + a.label() + " " + ROMAN[power], ChatFormatting.AQUA);
             }
         Scripts.write(tag, lore, spec);
         attributes(tag, spec);
@@ -164,16 +213,25 @@ final class ItemFactory {
         }
     }
 
+    static final String EXAMPLES = "Примеры верных команд: effect give @s minecraft:speed 5 1 true; "
+            + "effect give @e[type=!minecraft:player,distance=..5] minecraft:slowness 4 2; "
+            + "particle minecraft:flame ~ ~1 ~ 0.3 0.5 0.3 0.02 30; playsound minecraft:entity.blaze.shoot player @a ~ ~ ~; "
+            + "summon minecraft:lightning_bolt ~ ~ ~; summon minecraft:tnt ~ ~ ~ {Fuse:20}; setblock ~ ~ ~ minecraft:fire keep; "
+            + "damage @s 4; give @s minecraft:bread 1; tp @e[type=minecraft:item,distance=..8] @s; "
+            + "aishoot minecraft:arrow 2; aimotion 1.5 0.5.";
+
     private static String rules() {
         StringBuilder abilities = new StringBuilder();
         for (Abilities.Ability a : Abilities.ALL) abilities.append(a.id()).append(' ');
+        StringBuilder shapes = new StringBuilder();
+        for (Sprites.Shape s : Sprites.ALL) shapes.append(s.id()).append(' ');
         return "Делай именно то, что просят: это может быть любая вещь, а не только оружие и инструменты. "
                 + "Каждый предмет - JSON: name, description, reason (почему он так работает) - по-русски; "
-                + "colors - 2-8 цветов #RRGGBB; "
-                + "pixels - нарисуй саму вещь: 16 строк по 16 символов, '.' пусто, 'a' первый цвет из colors, "
-                + "'b' второй и так далее, с тёмным контуром; "
-                + "draw - если не получается pixels: фигуры {type: line|rect|circle|dot, from:[x,y], to:[x,y], r, "
-                + "color:\"#RRGGBB\"}, x и y от 0 до 15, y вниз; "
+                + "shape - " + shapes + "или custom, если вещь ни на одну из этих форм не похожа; "
+                + "colors - 2-8 цветов #RRGGBB (для готовой формы по порядку: основной, рукоять, акцент); "
+                + "для custom нарисуй саму вещь: pixels (16 строк по 16 символов, '.' пусто, 'a' первый цвет из colors, "
+                + "'b' второй и так далее) или draw (фигуры {type: line|rect|circle|dot, from:[x,y], to:[x,y], r, "
+                + "color:\"#RRGGBB\"}, x и y от 0 до 15, y вниз, без фона); "
                 + "model - объёмная форма (по желанию): кубики {from:[x,y,z], to:[x,y,z], color}, 0..16, y вверх; "
                 + "block: true, только если просят блок; tool: none|sword|pickaxe|axe|shovel|hoe; "
                 + "attributes - бонусы, пока предмет в руке: {id, amount}; id из generic.attack_damage, "
@@ -185,41 +243,66 @@ final class ItemFactory {
                 + "on: use (ПКМ; @s игрок; ^ ^ ^5 - пять блоков перед ним), use_at (ПКМ; ~ ~ ~ - место, куда смотрит "
                 + "игрок), hit (удар; @s цель, @p игрок), held (каждую секунду в руке), break (сломан блок; ~ ~ ~ - он), "
                 + "jump (прыжок), sneak (присел). "
-                + "commands - команды Minecraft 1.20.1 без '/': summon, effect, particle, playsound, setblock, fill, tp, "
-                + "damage, give, execute и другие. Есть ещё aishoot <существо> <скорость> [nbt] - выстрелить любым "
-                + "существом или снарядом по взгляду, и aimotion <вперёд> <вверх> - толкнуть @s. "
-                + "Пример: {\"on\":\"use\",\"commands\":[\"aishoot minecraft:pig 1.5\"],\"cooldown\":1,"
-                + "\"text\":\"стреляет свиньями\"}.";
+                + "commands - команды Minecraft 1.20.1 без '/'. Есть ещё aishoot <существо> <скорость> [nbt] - выстрелить "
+                + "любым существом или снарядом по взгляду, и aimotion <вперёд> <вверх> - толкнуть @s. " + EXAMPLES;
     }
 
-    /** Схема ответа: Ollama с ней не может ответить не по форме. */
-    static JsonObject schema(boolean three, boolean solid) {
-        JsonArray abilities = new JsonArray();
-        for (Abilities.Ability a : Abilities.ALL) abilities.add(a.id());
+    private static final String STRING = "{\"type\":\"string\"}";
+
+    private static String ability(JsonArray allowed) {
+        return object("\"type\":" + choice(allowed) + ",\"power\":{\"type\":\"integer\"}", "\"type\",\"power\"");
+    }
+
+    private static String script() {
         JsonArray triggers = new JsonArray();
         for (String t : Scripts.TRIGGERS.keySet()) triggers.add(t);
-        String string = "{\"type\":\"string\"}";
+        return object("\"on\":" + choice(triggers) + ",\"commands\":" + array(STRING, 1, 8)
+                + ",\"cooldown\":{\"type\":\"integer\"},\"text\":" + STRING, "\"on\",\"commands\",\"text\"");
+    }
+
+    /** Схема для верстака: сначала рассуждение, потом три варианта только из логичных форм и свойств. */
+    static JsonObject craftSchema(Logic.Analysis a) {
+        JsonArray shapes = new JsonArray();
+        a.shapes().forEach(shapes::add);
+        JsonArray abilities = new JsonArray();
+        a.abilities().forEach(abilities::add);
+        String item = object("\"shape\":" + choice(shapes) + ",\"name\":" + STRING + ",\"description\":" + STRING
+                + ",\"reason\":" + STRING + ",\"abilities\":" + array(ability(abilities), 1, 3)
+                + (a.magic() ? ",\"scripts\":" + array(script(), 0, 3) : ""),
+                "\"shape\",\"name\",\"description\",\"reason\",\"abilities\"");
+        return JsonParser.parseString(object("\"analysis\":" + STRING + ",\"results\":" + array(item, 3, 3),
+                "\"analysis\",\"results\"")).getAsJsonObject();
+    }
+
+    /** Схема для инженерного стола: Ollama с ней не может ответить не по форме. */
+    static JsonObject schema(boolean solid) {
+        JsonArray abilities = new JsonArray();
+        for (Abilities.Ability a : Abilities.ALL) abilities.add(a.id());
+        JsonArray shapes = new JsonArray();
+        for (Sprites.Shape s : Sprites.ALL) shapes.add(s.id());
+        shapes.add("custom");
+        JsonArray kinds = new JsonArray();
+        for (String k : new String[] {"line", "rect", "circle", "dot"}) kinds.add(k);
+        JsonArray tools = new JsonArray();
+        for (String k : new String[] {"none", "sword", "pickaxe", "axe", "shovel", "hoe"}) tools.add(k);
         String numbers = "{\"type\":\"array\",\"items\":{\"type\":\"integer\"}}";
-        String figure = object("\"type\":{\"type\":\"string\",\"enum\":[\"line\",\"rect\",\"circle\",\"dot\"]},"
-                + "\"from\":" + numbers + ",\"to\":" + numbers + ",\"r\":{\"type\":\"integer\"},\"color\":" + string,
-                "\"type\",\"from\",\"color\"");
-        String box = object("\"from\":" + numbers + ",\"to\":" + numbers + ",\"color\":" + string,
+        String figure = object("\"type\":" + choice(kinds) + ",\"from\":" + numbers + ",\"to\":" + numbers
+                + ",\"r\":{\"type\":\"integer\"},\"color\":" + STRING, "\"type\",\"from\",\"color\"");
+        String box = object("\"from\":" + numbers + ",\"to\":" + numbers + ",\"color\":" + STRING,
                 "\"from\",\"to\",\"color\"");
-        String attribute = object("\"id\":" + string + ",\"amount\":{\"type\":\"number\"}", "\"id\",\"amount\"");
-        String ability = object("\"type\":{\"type\":\"string\",\"enum\":" + abilities + "},\"power\":{\"type\":\"integer\"}",
-                "\"type\",\"power\"");
-        String script = object("\"on\":{\"type\":\"string\",\"enum\":" + triggers + "},\"commands\":"
-                + array(string, 1, 8) + ",\"cooldown\":{\"type\":\"integer\"},\"text\":" + string,
-                "\"on\",\"commands\",\"text\"");
-        String item = object("\"name\":" + string + ",\"description\":" + string + ",\"reason\":" + string
-                + ",\"colors\":" + array(string, 2, 8) + ",\"draw\":" + array(figure, 3, 16)
-                + (solid ? ",\"model\":" + array(box, 2, 40) : "")
-                + ",\"tool\":{\"type\":\"string\",\"enum\":[\"none\",\"sword\",\"pickaxe\",\"axe\",\"shovel\",\"hoe\"]}"
-                + ",\"attributes\":" + array(attribute, 0, 4) + ",\"abilities\":" + array(ability, 0, 3)
-                + ",\"scripts\":" + array(script, 0, 5),
-                "\"name\",\"description\",\"reason\",\"colors\",\"draw\"," + (solid ? "\"model\"," : "") + "\"scripts\"");
-        String text = three ? object("\"results\":" + array(item, 3, 3), "\"results\"") : item;
-        return JsonParser.parseString(text).getAsJsonObject();
+        String attribute = object("\"id\":" + STRING + ",\"amount\":{\"type\":\"number\"}", "\"id\",\"amount\"");
+        String item = object("\"analysis\":" + STRING + ",\"shape\":" + choice(shapes) + ",\"name\":" + STRING
+                + ",\"description\":" + STRING + ",\"reason\":" + STRING + ",\"colors\":" + array(STRING, 2, 8)
+                + ",\"draw\":" + array(figure, 3, 16) + (solid ? ",\"model\":" + array(box, 2, 40) : "")
+                + ",\"tool\":" + choice(tools) + ",\"attributes\":" + array(attribute, 0, 4)
+                + ",\"abilities\":" + array(ability(abilities), 0, 3) + ",\"scripts\":" + array(script(), 0, 5),
+                "\"analysis\",\"shape\",\"name\",\"description\",\"reason\",\"colors\",\"draw\","
+                        + (solid ? "\"model\"," : "") + "\"scripts\"");
+        return JsonParser.parseString(item).getAsJsonObject();
+    }
+
+    private static String choice(JsonArray values) {
+        return "{\"type\":\"string\",\"enum\":" + values + "}";
     }
 
     private static String object(String properties, String required) {

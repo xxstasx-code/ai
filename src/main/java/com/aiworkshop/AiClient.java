@@ -55,6 +55,7 @@ final class AiClient {
                 body.addProperty("keep_alive", "30m");
                 JsonObject options = new JsonObject();
                 options.addProperty("num_ctx", 12288);
+                options.addProperty("temperature", 0.4); // поменьше фантазий, побольше логики
                 body.add("options", options);
                 messages.add(message("system", system));
             } else {

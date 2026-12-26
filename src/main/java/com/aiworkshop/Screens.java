@@ -83,7 +83,7 @@ final class Screens {
     }
 
     static class Workbench extends Base<WorkbenchMenu> {
-        Workbench(WorkbenchMenu menu, Inventory inv, Component title) { super(menu, inv, title, 230, 35); }
+        Workbench(WorkbenchMenu menu, Inventory inv, Component title) { super(menu, inv, title, 270, 55); }
 
         @Override
         protected void init() {
@@ -93,7 +93,7 @@ final class Screens {
 
         private int row(double mouseX, double mouseY) {
             for (int i = 0; i < 3; i++)
-                if (isHovering(98, 18 + i * 18, 124, 18, mouseX, mouseY)) return i;
+                if (isHovering(98, 18 + i * 18, 164, 18, mouseX, mouseY)) return i;
             return -1;
         }
 
@@ -102,12 +102,12 @@ final class Screens {
             for (int i = 0; i < 3; i++) {
                 int x = leftPos + 98, y = topPos + 18 + i * 18;
                 ItemStack option = menu.option(i);
-                well(g, x, y, 124, 18);
+                well(g, x, y, 164, 18);
                 if (option.isEmpty()) continue;
-                if (row(mouseX, mouseY) == i) g.fill(x + 1, y + 1, x + 123, y + 17, 0xFF7A7AB8);
+                if (row(mouseX, mouseY) == i) g.fill(x + 1, y + 1, x + 163, y + 17, 0xFF7A7AB8);
                 g.renderItem(option, x + 1, y + 1);
                 g.renderItemDecorations(font, option, x + 1, y + 1);
-                g.drawString(font, font.plainSubstrByWidth(option.getHoverName().getString(), 101),
+                g.drawString(font, font.plainSubstrByWidth(option.getHoverName().getString(), 141),
                         x + 20, y + 5, 0xFFFFFF);
             }
             if (menu.option(0).isEmpty())

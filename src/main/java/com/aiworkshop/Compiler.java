@@ -10,9 +10,11 @@ import java.util.List;
 
 /** Инженерный стол: предметы в сетке + пожелание текстом = новый предмет. */
 class Compiler extends GridMenu {
-    private static final String SYSTEM = "Ты ИИ-инженер в Minecraft. Игрок кладёт предметы в сетку и пишет пожелание. "
-            + "Сделай один предмет, который точно выполняет пожелание, даже самое необычное. Если предмет в сетке один, улучши именно его. "
-            + ItemFactory.RULES + " Ответ только JSON одного предмета.";
+    private static final String SYSTEM = "Ты ИИ-инженер в Minecraft и рассуждаешь логически. Игрок кладёт предметы "
+            + "в сетку и пишет пожелание. Сначала в analysis разберись: что это за вещь, как она должна выглядеть и что "
+            + "делать, какими свойствами и командами этого добиться. Потом сделай один предмет строго по пожеланию, даже "
+            + "самому необычному. Если предмет в сетке один, улучши именно его. " + ItemFactory.RULES
+            + " Ответ только JSON одного предмета.";
 
     Compiler(int id, Inventory inv) { super(AiWorkshop.COMPILER_MENU.get(), id, inv, 8); }
 
@@ -31,10 +33,11 @@ class Compiler extends GridMenu {
         String low = wish.toLowerCase();
         boolean solid = low.contains("3д") || low.contains("3d") || low.contains("объемн") || low.contains("объёмн")
                 || low.contains("модел");
-        ask(player, SYSTEM, request, ItemFactory.schema(false, solid), json -> {
+        ask(player, SYSTEM, request, ItemFactory.schema(solid), json -> {
             Offline.require(json, only, gridStacks(), wish);
             return List.of(build(only, json, wish));
-        }, () -> Offline.engineer(only, gridStacks(), wish));
+        }, () -> Offline.engineer(only, gridStacks(), wish),
+                "Одно из действий не получилось, попробуйте описать его иначе");
     }
 
     private ItemStack build(ItemStack only, JsonObject spec, String wish) {

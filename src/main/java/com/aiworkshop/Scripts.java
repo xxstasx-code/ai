@@ -53,6 +53,31 @@ final class Scripts {
         return c;
     }
 
+    /** Исправляет частые ошибки нейросетей в командах. */
+    static String repair(String command) {
+        String c = normalize(command).replace("@target", "@s").replace("@player", "@p")
+                .replace("@enemy", "@e[type=!minecraft:player,distance=..5,limit=1]");
+        String[] w = c.split("\\s+");
+        if (w[0].equals("effect")) {
+            if (w.length > 2 && !w[1].equals("give") && !w[1].equals("clear")) c = "effect give " + c.substring(c.indexOf(w[1]));
+            c = c.replace("minecraft:slow ", "minecraft:slowness ").replace(" slow ", " slowness ")
+                    .replace("minecraft:jump ", "minecraft:jump_boost ").replace(" jump ", " jump_boost ")
+                    .replace(" regen ", " regeneration ");
+        }
+        if (w[0].equals("summon") && w.length > 1 && (w[1].equals("lightning") || w[1].equals("minecraft:lightning")))
+            c = c.replaceFirst(w[1], "minecraft:lightning_bolt");
+        if (w.length == 2) {
+            switch (w[0]) {
+                case "summon" -> c += " ~ ~ ~";
+                case "particle" -> c += " ~ ~1 ~ 0.3 0.5 0.3 0.02 20";
+                case "playsound" -> c += " player @a ~ ~ ~";
+                case "give" -> { if (!w[1].startsWith("@")) c = "give @s " + w[1]; }
+                default -> { }
+            }
+        }
+        return c;
+    }
+
     /** Не даёт предмету управлять сервером или сносить полмира. */
     static boolean safe(String command) {
         if (command.length() > 500 || command.contains("\n")) return false;
@@ -93,7 +118,7 @@ final class Scripts {
         List<String> list = new ArrayList<>();
         if (script.has("commands") && script.get("commands").isJsonArray())
             for (JsonElement e : script.getAsJsonArray("commands"))
-                if (e.isJsonPrimitive()) list.add(normalize(e.getAsString()));
+                if (e.isJsonPrimitive()) list.add(repair(e.getAsString()));
         return list;
     }
 
@@ -101,22 +126,31 @@ final class Scripts {
         return objects(spec, "scripts").stream().anyMatch(s -> !commands(s).isEmpty());
     }
 
-    /** Убирает неработающие команды и возвращает их с ошибками, чтобы ИИ мог исправиться. */
-    static String clean(MinecraftServer server, JsonObject json) {
+    /** problems - что не сработало, lost - сколько действий пропало совсем. */
+    record Check(String problems, int lost) { }
+
+    /** Убирает неработающие команды. Пропавшее целиком действие заменяется готовым свойством по его описанию. */
+    static Check clean(MinecraftServer server, JsonObject json) {
         StringBuilder problems = new StringBuilder();
-        int shown = 0;
+        int shown = 0, lost = 0;
         List<JsonObject> specs = json.has("results") ? objects(json, "results") : List.of(json);
         for (JsonObject spec : specs)
             for (JsonObject script : objects(spec, "scripts")) {
                 JsonArray good = new JsonArray();
-                for (String command : commands(script)) {
+                List<String> all = commands(script);
+                for (String command : all) {
                     String problem = problem(server, command);
                     if (problem == null) good.add(command);
                     else if (shown++ < 6) problems.append(command).append(" -> ").append(problem).append('\n');
                 }
                 script.add("commands", good);
+                if (good.size() == 0 && !all.isEmpty()) {
+                    Map<String, Integer> ready = Offline.requested(ItemFactory.str(script, "text", 200));
+                    if (ready.isEmpty()) lost++;
+                    else ItemFactory.addAbilities(spec, ready);
+                }
             }
-        return problems.toString();
+        return new Check(problems.toString(), lost);
     }
 
     /** Переносит сценарии из описания в предмет и подписывает их. */

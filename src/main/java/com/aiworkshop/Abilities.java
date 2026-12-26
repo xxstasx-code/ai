@@ -15,6 +15,7 @@ import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.ai.attributes.*;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.SmallFireball;
+import net.minecraft.world.item.Equipable;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
@@ -32,6 +33,7 @@ import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -99,7 +101,8 @@ public class Abilities {
     @SubscribeEvent
     public void attributes(ItemAttributeModifierEvent e) {
         CompoundTag t = e.getItemStack().getTagElement(TAG);
-        if (t == null || e.getSlotType() != EquipmentSlot.MAINHAND) return;
+        EquipmentSlot slot = e.getItemStack().getItem() instanceof Equipable q ? q.getEquipmentSlot() : EquipmentSlot.MAINHAND;
+        if (t == null || e.getSlotType() != slot) return;
         double reach = t.getFloat("base_reach") + t.getInt("reach");
         add(e, Attributes.ATTACK_DAMAGE, "damage", t.getFloat("base_damage") + 2.0 * t.getInt("damage"));
         add(e, Attributes.ATTACK_SPEED, "attack_speed", t.getFloat("base_speed") + 0.4 * t.getInt("attack_speed"));
@@ -119,7 +122,7 @@ public class Abilities {
 
     private static void add(ItemAttributeModifierEvent e, Attribute attribute, String key, double value) {
         if (value == 0) return;
-        UUID id = UUID.nameUUIDFromBytes((TAG + key).getBytes(StandardCharsets.UTF_8));
+        UUID id = UUID.nameUUIDFromBytes((TAG + key + e.getSlotType().getName()).getBytes(StandardCharsets.UTF_8));
         e.addModifier(attribute, new AttributeModifier(id, TAG + key, value, AttributeModifier.Operation.ADDITION));
     }
 
@@ -208,24 +211,36 @@ public class Abilities {
 
     private final Set<UUID> sneaking = new HashSet<>();
 
+    /** Действуют предмет в руке и надетая броня. */
+    private static List<ItemStack> active(ServerPlayer p) {
+        List<ItemStack> list = new ArrayList<>();
+        if (!(p.getMainHandItem().getItem() instanceof Equipable)) list.add(p.getMainHandItem());
+        p.getArmorSlots().forEach(list::add);
+        return list;
+    }
+
     @SubscribeEvent
     public void onJump(LivingEvent.LivingJumpEvent e) {
-        if (e.getEntity() instanceof ServerPlayer p) Scripts.run(p, p.getMainHandItem(), "jump", p, p.position());
+        if (e.getEntity() instanceof ServerPlayer p)
+            for (ItemStack s : active(p)) Scripts.run(p, s, "jump", p, p.position());
     }
 
     @SubscribeEvent
     public void onTick(TickEvent.PlayerTickEvent e) {
         if (e.phase != TickEvent.Phase.END || !(e.player instanceof ServerPlayer p)) return;
         if (!p.isShiftKeyDown()) sneaking.remove(p.getUUID());
-        else if (sneaking.add(p.getUUID())) Scripts.run(p, p.getMainHandItem(), "sneak", p, p.position());
+        else if (sneaking.add(p.getUUID()))
+            for (ItemStack s : active(p)) Scripts.run(p, s, "sneak", p, p.position());
         if (p.tickCount % 20 != 0) return;
-        Scripts.run(p, p.getMainHandItem(), "held", p, p.position());
-        CompoundTag t = p.getMainHandItem().getTagElement(TAG);
-        if (t == null) return;
-        if (t.contains("night_vision")) effect(p, MobEffects.NIGHT_VISION, 260, 1);
-        if (t.contains("water_breathing")) effect(p, MobEffects.WATER_BREATHING, 60, 1);
-        if (t.contains("fire_resistance")) effect(p, MobEffects.FIRE_RESISTANCE, 60, 1);
-        if (t.contains("slow_falling")) effect(p, MobEffects.SLOW_FALLING, 40, 1);
+        for (ItemStack s : active(p)) {
+            Scripts.run(p, s, "held", p, p.position());
+            CompoundTag t = s.getTagElement(TAG);
+            if (t == null) continue;
+            if (t.contains("night_vision")) effect(p, MobEffects.NIGHT_VISION, 260, 1);
+            if (t.contains("water_breathing")) effect(p, MobEffects.WATER_BREATHING, 60, 1);
+            if (t.contains("fire_resistance")) effect(p, MobEffects.FIRE_RESISTANCE, 60, 1);
+            if (t.contains("slow_falling")) effect(p, MobEffects.SLOW_FALLING, 40, 1);
+        }
     }
 
     @SubscribeEvent

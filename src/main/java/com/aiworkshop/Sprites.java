@@ -97,8 +97,16 @@ final class Sprites {
             "................", "....b.......b...", "...ohg..b..ohg..", "...ohg.ohg.ohg..",
             "...ohg.ohg.ohg..", "...ohg.ohg.ohg..", "...ohg.ohg.ohg..", "..cccccccccccc..",
             "...ohg.ohg.ohg..", "...ohg.ohg.ohg..", "...ohg.ohg.ohg..", "...ohg.ohg.ohg..",
-            "...ogg.ogg.ogg..", "................", "................", "................"})
+            "...ogg.ogg.ogg..", "................", "................", "................"}),
+        new Shape("doubleaxe", "Секира", "Два лезвия, рубит с двух сторон", "секир|двусторонн", "damage", "axe", 8f, -3.1f, 0.0f, true, new String[] {"................", ".......oooo.....", "......obbbbo....", "......obaaaao...", ".......obaaaho..", "....o...oaaho...", "...obo...ohao...", "...obbo..hgoao..", "...obaaohg..oo..", "...oaaahg.......", "....oaahaao.....", ".....hgoooo.....", "....hg..........", "...hg...........", "..hg............", ".hg............."}),
+        new Shape("mace", "Булава", "Тяжёлая шипастая головка", "булав", "knockback", "", 7f, -3.0f, 0.0f, true, new String[] {"................", "..........o..o..", ".........obooao.", "..........obaao.", ".........obbaaao", "........oobaaco.", ".........oacaaao", "........hgooao..", ".......hg...o...", "......hg........", ".....hg.........", "....hg..........", "...hg...........", "..hg............", ".cg.............", "................"}),
+        new Shape("hoe", "Мотыга", "Рыхлит землю", "мотыг", "mining", "hoe", 1f, -1.0f, 0.0f, true, new String[] {"................", "..........oooo..", "........oobbbbo.", ".......obaaahao.", ".......ooo.hgo..", "..........hg....", ".........hg.....", "........hg......", ".......hg.......", "......hg........", ".....hg.........", "....hg..........", "...hg...........", "..hg............", ".hg.............", "................"})
     };
+
+    static boolean known(String id) {
+        for (Shape s : ALL) if (s.id().equals(id)) return true;
+        return false;
+    }
 
     static Shape shape(String id) {
         for (Shape s : ALL) if (s.id().equals(id)) return s;
@@ -121,10 +129,10 @@ final class Sprites {
         return out;
     }
 
-    /** 256 пикселей ARGB, 0 - прозрачный. Рисунок ИИ важнее шаблона; шаблон - только запасной вариант. */
-    static int[] paint(Shape shape, int[] colors, JsonObject spec) {
+    /** 256 пикселей ARGB, 0 - прозрачный. Свои вещи рисует ИИ, обычные формы берутся готовыми. */
+    static int[] paint(Shape shape, boolean custom, int[] colors, JsonObject spec) {
         int[] own = pixels(spec);
-        if (own == null) own = figures(spec);
+        if (own == null && custom) own = figures(spec);
         if (own != null) return own;
         int[] out = new int[256];
         for (int y = 0; y < 16; y++)
@@ -179,6 +187,8 @@ final class Sprites {
                 int x0 = coordinate(from, 0), y0 = coordinate(from, 1), x1 = coordinate(to, 0), y1 = coordinate(to, 1);
                 int r = f.has("r") ? Math.max(0, Math.min(8, f.get("r").getAsInt())) : 1;
                 String type = f.get("type").getAsString();
+                if (type.equals("rect") && (Math.abs(x1 - x0) + 1) * (Math.abs(y1 - y0) + 1) > 150
+                        || type.equals("circle") && r > 7) continue; // это фон, а не деталь
                 if (type.equals("rect")) {
                     for (int y = Math.min(y0, y1); y <= Math.max(y0, y1); y++)
                         for (int x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) dot(out, x, y, color);
